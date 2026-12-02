@@ -76,8 +76,13 @@ Machine-specific settings go in `build-local.env.bat` (gitignored, see `build-lo
    their `Programs` subfolders; the recursive scan still covers `Programs`. Why: the Start menu also lists shortcuts
    placed directly in `Start Menu` (Docker Desktop, SumatraPDF, WSL's Ubuntu), which vicinae never found. Good
    upstream PR candidate.
+12. `fix(windows): receive Everything replies when running elevated`
+   `EverythingWindowClient::search` calls `ChangeWindowMessageFilterEx(reply, WM_COPYDATA, MSGFLT_ALLOW)` on its
+   reply window. Why: with Everything 1.4 (window IPC) running unelevated, an elevated vicinae's query went out
+   but UIPI dropped Everything's `WM_COPYDATA` reply, so every file search waited the 5s reply timeout and came
+   back empty (endless spinner while typing). The 1.5 pipe client isn't affected. Good upstream PR candidate.
 
-Patches 1–4 had no matching upstream PR/issue as of 2026-10-07; 5–11 weren't checked. Once upstream ships a patch's
+Patches 1–4 had no matching upstream PR/issue as of 2026-10-07; 5–12 weren't checked. Once upstream ships a patch's
 change, the merge usually absorbs it; if upstream solved it differently, `git revert` the patch and remove its entry
 here.
 
