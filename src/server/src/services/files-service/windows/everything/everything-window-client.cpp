@@ -168,6 +168,13 @@ std::optional<std::vector<WinFileCandidate>> EverythingWindowClient::search(cons
 
   if (!reply) { return std::nullopt; }
 
+  // Everything sends its results back with WM_COPYDATA. When vicinae runs elevated and Everything
+  // doesn't, UIPI drops that lower-integrity message unless the reply window lets it through.
+  if (!ChangeWindowMessageFilterEx(reply, WM_COPYDATA, MSGFLT_ALLOW, nullptr)) {
+    qWarning() << "EverythingWindowClient: could not allow WM_COPYDATA replies (error" << GetLastError()
+               << ")";
+  }
+
   SetWindowLongPtrW(reply, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&state));
 
   size_t const textBytes = (search.text.size() + 1) * sizeof(wchar_t);
