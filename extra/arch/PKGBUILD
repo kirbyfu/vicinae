@@ -1,0 +1,77 @@
+# Local Arch package for the personal `patched` branch (not for the AUR).
+# Builds the committed HEAD of `patched` from this checkout, so commit before building.
+#
+#   cd extra/arch && makepkg -sirc
+#
+# -s installs the makedepends, -r removes them again afterwards, -i installs the package
+# (replacing vicinae / vicinae-bin), -c cleans the build tree.
+# Build options mirror the AUR `vicinae` package (v0.31.0).
+
+pkgname=vicinae-patched
+pkgver=0.31.0.r21.g2a87463
+pkgrel=1
+pkgdesc="Vicinae launcher, built from the personal patched branch"
+arch=('x86_64')
+url="https://github.com/vicinaehq/vicinae"
+license=('GPL3')
+depends=(
+  'nodejs'
+  'qt6-base'
+  'qt6-svg'
+  'qt6-multimedia'
+  'layer-shell-qt'
+  'libqalculate'
+  'qtkeychain-qt6'
+  'qt6-declarative'
+  'syntax-highlighting'
+  'cmark-gfm'
+)
+makedepends=(
+  'git'
+  'cmake'
+  'ninja'
+  'npm'
+  'glaze'
+  'qt6-shadertools'
+  'qt6-tools'
+  'wayland-protocols'
+)
+install=vicinae.install
+provides=("vicinae=${pkgver}")
+conflicts=('vicinae' 'vicinae-bin' 'vicinae-git')
+options=('!debug')
+source=(
+  "vicinae::git+file://${startdir%/extra/arch}#branch=patched"
+  "vicinae.hook"
+)
+sha256sums=('SKIP' 'SKIP')
+
+# <last upstream version bump>.r<commits since>.g<hash>
+pkgver() {
+  cd vicinae
+  local bump base
+  bump=$(git log --format=%H --grep='^chore: bump to v' -1)
+  base=$(git log --format=%s -1 "$bump" | sed 's/^chore: bump to v//')
+  printf '%s.r%s.g%s' "$base" "$(git rev-list --count "$bump"..HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+build() {
+  cd vicinae
+  cmake -G Ninja \
+    -DVICINAE_GIT_TAG="v${pkgver%%.r*}-patched" \
+    -DVICINAE_GIT_COMMIT_HASH="$(git rev-parse --short=7 HEAD)" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DVICINAE_PROVENANCE=local \
+    -DLOCAL_AI=ON \
+    -DUSE_SYSTEM_INFERENCE_ENGINES=OFF \
+    -DGGML_VULKAN=OFF \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -B build
+  cmake --build build
+}
+
+package() {
+  cd vicinae
+  DESTDIR="$pkgdir" cmake --install build
+  install -Dm644 "$srcdir/vicinae.hook" "$pkgdir/usr/share/libalpm/hooks/vicinae.hook"
+}
