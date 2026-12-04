@@ -3,4 +3,6 @@
 cmake = "4.4.4"
 ninja = "1.13.2"
 uv = "0.12.23"
+# npm for the TypeScript targets; matches VICINAE_NODE_RUNTIME_VERSION in CMakeLists.txt
+node = "22.23.1"
 "pipx:aqtinstall" = "3.3.0"

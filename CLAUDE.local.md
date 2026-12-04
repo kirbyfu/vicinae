@@ -109,7 +109,8 @@ package on `sys.path`). Then quit Vicinae and run the installer: it upgrades the
 ## Toolchain (all local except Build Tools)
 
 - MSVC: Visual Studio 2022 Build Tools (matches CI `depot-windows-2022-16`). Chosen over 2026 deliberately.
-- CMake, Ninja, uv, aqtinstall: mise, pinned in `mise.local.toml`.
+- CMake, Ninja, uv, aqtinstall, Node (npm for the TypeScript targets; same version as `VICINAE_NODE_RUNTIME_VERSION`):
+  mise, pinned in `mise.local.toml`.
 - Qt 6.10.1 `win64_msvc2022_64` + qtshadertools, qtimageformats, qtmultimedia (same as CI; multimedia is required
   since v0.30), in `.toolchains\Qt` next to the repo checkout (`build-local.bat`'s default). When a merge fails
   configure with a missing Qt component, compare against `modules:` in `.github/workflows/build-windows.yaml` and
