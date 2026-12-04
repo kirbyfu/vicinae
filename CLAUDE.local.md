@@ -81,8 +81,15 @@ Machine-specific settings go in `build-local.env.bat` (gitignored, see `build-lo
    reply window. Why: with Everything 1.4 (window IPC) running unelevated, an elevated vicinae's query went out
    but UIPI dropped Everything's `WM_COPYDATA` reply, so every file search waited the 5s reply timeout and came
    back empty (endless spinner while typing). The 1.5 pipe client isn't affected. Good upstream PR candidate.
+13. `feat(windows): run files as administrator and honor elevated shortcuts`
+   `AbstractAppDatabase::canOpenElevated` / `openElevated` (Windows only) back a file-search "Run as Administrator"
+   action (`OpenElevatedAction` in `file-list-item.hpp`, `Keybind::RunAsAdministrator`): `.lnk` and extensions with
+   a `runas` verb are ShellExecuted with `runas`, anything else through an elevated hidden `cmd /c start`.
+   `readShortcutInfo` reads `SLDF_RUNAS_USER` into `Win32ShortcutApp::runAsAdmin`; `launch()` elevates those
+   shortcuts (apps, and `.lnk` files opened through `ShellOpenApp`). Why: ShellExecute's `open` verb ignores a
+   shortcut's "Run as administrator" checkbox, so such shortcuts ran unelevated. Good upstream PR candidate.
 
-Patches 1–4 had no matching upstream PR/issue as of 2026-10-07; 5–12 weren't checked. Once upstream ships a patch's
+Patches 1–4 had no matching upstream PR/issue as of 2026-10-07; 5–13 weren't checked. Once upstream ships a patch's
 change, the merge usually absorbs it; if upstream solved it differently, `git revert` the patch and remove its entry
 here.
 
