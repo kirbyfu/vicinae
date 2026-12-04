@@ -115,6 +115,14 @@ bool AppService::showInFileBrowser(const std::filesystem::path &path, bool selec
   return m_provider->showInFileBrowser(path, select);
 }
 
+bool AppService::canOpenElevated(const std::filesystem::path &path) const {
+  return m_provider->canOpenElevated(path);
+}
+
+bool AppService::openElevated(const std::filesystem::path &path) const {
+  return m_provider->openElevated(path);
+}
+
 bool AppService::openLocation(const AbstractApplication &app) const { return m_provider->openLocation(app); }
 
 bool AppService::canUninstall(const AbstractApplication &app) const { return m_provider->canUninstall(app); }

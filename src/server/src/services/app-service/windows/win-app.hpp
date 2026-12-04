@@ -13,7 +13,8 @@ struct Win32ShortcutApp {
   QString program;                // target exe; empty when only a shell PIDL is stored
   QString arguments;
   QString workingDirectory;
-  QString aumid; // from the .lnk property store, when set
+  QString aumid;           // from the .lnk property store, when set
+  bool runAsAdmin = false; // the .lnk asks to run elevated
 };
 
 struct UrlShortcutApp {

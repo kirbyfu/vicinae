@@ -79,6 +79,33 @@ private:
   std::filesystem::path m_path;
 };
 
+class OpenElevatedAction : public AbstractAction {
+  Q_DECLARE_TR_FUNCTIONS(OpenElevatedAction)
+
+public:
+  explicit OpenElevatedAction(std::filesystem::path path)
+      : AbstractAction(tr("Run as Administrator"), ImageURL::builtin(BuiltinIcon::Shield01)),
+        m_path(std::move(path)) {
+    setShortcut(Keybind::RunAsAdministrator);
+  }
+
+  void execute(ApplicationContext *ctx) override {
+    auto const files = ctx->services->fileService();
+    auto const query = ctx->navigation->searchText().toStdString();
+
+    if (!ctx->services->appDb()->openElevated(m_path)) {
+      ctx->services->toastService()->failure(tr("Failed to run as administrator"));
+      return;
+    }
+
+    files->recordAccess(m_path, query);
+    ctx->navigation->closeWindow();
+  }
+
+private:
+  std::filesystem::path m_path;
+};
+
 class RunExecutableAction : public AbstractAction {
   Q_DECLARE_TR_FUNCTIONS(RunExecutableAction)
 
@@ -154,6 +181,8 @@ inline std::unique_ptr<ActionPanelState> actionPanel(const std::filesystem::path
       section->addAction(action);
     }
   }
+
+  if (appDb->canOpenElevated(path)) { section->addAction(new OpenElevatedAction(path)); }
 
   if (fileBrowser) { section->addAction(new RevealFileInFolderAction(path)); }
 

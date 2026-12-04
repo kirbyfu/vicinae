@@ -284,6 +284,17 @@ public:
    */
   virtual bool showInFileBrowser(const std::filesystem::path &path, bool select) const = 0;
 
+  /**
+   * Whether `openElevated` supports this file. Only Windows can elevate (UAC) on demand.
+   */
+  virtual bool canOpenElevated(const std::filesystem::path &path) const { return false; }
+
+  /**
+   * Open the file with elevated privileges: run it when it is a program, script or shortcut, otherwise open
+   * it in its default application running elevated.
+   */
+  virtual bool openElevated(const std::filesystem::path &path) const { return false; }
+
 signals:
   // The provider detected an out-of-band change to installed apps (e.g. a package install).
   void changed();

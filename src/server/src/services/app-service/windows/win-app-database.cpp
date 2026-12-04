@@ -83,6 +83,7 @@ struct ShortcutInfo {
   QString arguments;
   QString workingDirectory;
   QString aumid;
+  bool runAsAdmin = false; // the shortcut's Advanced > "Run as administrator" checkbox
 };
 
 // Reads the stored link data without IShellLink::Resolve, which can block on the network.
@@ -135,6 +136,13 @@ ShortcutInfo readShortcutInfo(const fs::path &lnk) {
       info.aumid = QString::fromWCharArray(value.pwszVal);
     }
     PropVariantClear(&value);
+  }
+
+  // ShellExecute's "open" verb ignores this flag; only the default verb (Explorer's double click) honors it
+  ComPtr<IShellLinkDataList> dataList;
+  DWORD flags = 0;
+  if (SUCCEEDED(link.As(&dataList)) && SUCCEEDED(dataList->GetFlags(&flags))) {
+    info.runAsAdmin = (flags & SLDF_RUNAS_USER) != 0;
   }
 
   return info;
@@ -298,11 +306,20 @@ bool shellExecuteOpen(const std::wstring &target, const wchar_t *params = nullpt
   return reinterpret_cast<INT_PTR>(ret) > 32;
 }
 
-bool launchElevated(const std::wstring &target, const std::wstring &params, const std::wstring &workdir) {
+bool launchElevated(const std::wstring &target, const std::wstring &params, const std::wstring &workdir,
+                    int show = SW_SHOWNORMAL) {
   const HINSTANCE ret =
       ShellExecuteW(nullptr, L"runas", target.c_str(), params.empty() ? nullptr : params.c_str(),
-                    workdir.empty() ? nullptr : workdir.c_str(), SW_SHOWNORMAL);
+                    workdir.empty() ? nullptr : workdir.c_str(), show);
   return reinterpret_cast<INT_PTR>(ret) > 32;
+}
+
+// exe, bat and cmd register one; shortcuts get theirs from the shell link handler instead of the registry
+bool hasRunAsVerb(const std::wstring &ext) {
+  if (ext.empty()) return false;
+  wchar_t buf[1024];
+  DWORD len = 1024;
+  return SUCCEEDED(AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_COMMAND, ext.c_str(), L"runas", buf, &len));
 }
 
 QString fromHString(const winrt::hstring &s) {
@@ -675,6 +692,7 @@ void WindowsAppDatabase::addShortcut(const fs::path &file) {
     }
     const QString program = info.target ? toQString(*info.target) : QString();
     Win32ShortcutApp shortcut{file, program, info.arguments, info.workingDirectory, info.aumid};
+    shortcut.runAsAdmin = info.runAsAdmin;
     data.id = appId(shortcut);
     data.kind = std::move(shortcut);
   }
@@ -895,6 +913,12 @@ bool WindowsAppDatabase::launch(const AbstractApplication &app, const std::vecto
         if (args.empty()) return false;
         bool ok = true;
         for (const auto &target : args) {
+          const fs::path path(target.toStdWString());
+          if (lowerExtension(path) == L".lnk" && readShortcutInfo(path).runAsAdmin) {
+            qInfo() << "Shell-opening elevated (shortcut asks for it)" << target;
+            ok = launchElevated(path.wstring(), {}, {}) && ok;
+            continue;
+          }
           qInfo() << "Shell-opening" << target;
           ok = shellExecuteOpen(target.toStdWString()) && ok;
         }
@@ -938,6 +962,9 @@ bool WindowsAppDatabase::launch(const AbstractApplication &app, const std::vecto
         return shellExecuteOpen(link.shortcut.wstring());
       },
       [&](const Win32ShortcutApp &shortcut) {
+        // a shortcut marked "Run as administrator" launches through its own .lnk (working directory, window
+        // state), like Explorer does, unless arguments force going through the target
+        const bool elevate = winApp->elevated() || shortcut.runAsAdmin;
         // ShellExecute ignores lpParameters for .lnk targets
         if (!shortcut.program.isEmpty() && (!args.empty() || winApp->elevated())) {
           std::wstring combined = shortcut.arguments.toStdWString();
@@ -947,13 +974,11 @@ bool WindowsAppDatabase::launch(const AbstractApplication &app, const std::vecto
           }
           const std::wstring workdir = shortcut.workingDirectory.toStdWString();
           qInfo() << "Launching" << shortcut.program << "args" << QString::fromStdWString(combined);
-          if (winApp->elevated()) {
-            return launchElevated(shortcut.program.toStdWString(), combined, workdir);
-          }
+          if (elevate) { return launchElevated(shortcut.program.toStdWString(), combined, workdir); }
           return shellExecuteOpen(shortcut.program.toStdWString(), combined.c_str(),
                                   workdir.empty() ? nullptr : workdir.c_str());
         }
-        if (winApp->elevated()) {
+        if (elevate) {
           qInfo() << "Launching elevated" << toQString(shortcut.shortcut);
           return launchElevated(shortcut.shortcut.wstring(), {}, {});
         }
@@ -1178,6 +1203,34 @@ bool WindowsAppDatabase::showInFileBrowser(const fs::path &path, bool select) co
 
   // the shell resolves the Directory association itself, so the user's file manager is honored
   return shellExecuteOpen(target.wstring());
+}
+
+bool WindowsAppDatabase::canOpenElevated(const fs::path &path) const {
+  std::error_code ec;
+  return fs::is_regular_file(path, ec);
+}
+
+bool WindowsAppDatabase::openElevated(const fs::path &path) const {
+  ScopedCom com;
+  const std::wstring ext = lowerExtension(path);
+
+  if (ext == L".lnk") {
+    qInfo() << "Launching shortcut elevated" << toQString(path);
+    return launchElevated(path.wstring(), {}, {}); // the shortcut sets its own working directory
+  }
+
+  // programs start in their own folder (batch files still start in System32, as they do from Explorer)
+  const std::wstring dir = path.parent_path().wstring();
+  if (hasRunAsVerb(ext)) {
+    qInfo() << "Running elevated" << toQString(path);
+    return launchElevated(path.wstring(), {}, dir);
+  }
+
+  // anything else: let an elevated, hidden cmd open it, so its default app inherits the elevation
+  const fs::path comspec = envPath(L"ComSpec").value_or(L"cmd.exe");
+  const std::wstring params = L"/c " + cmdEscape(L"start \"\" " + quoteArg(toQString(path)));
+  qInfo() << "Opening elevated" << toQString(path);
+  return launchElevated(comspec.wstring(), params, dir, SW_HIDE);
 }
 
 bool WindowsAppDatabase::openLocation(const AbstractApplication &app) const {
