@@ -254,9 +254,8 @@ inline std::unique_ptr<ActionPanelState> actionPanel(const std::filesystem::path
     utils->addAction(std::move(paste));
   }
 
-  // TODO: for some reason those are broken, we need to investigate why
-  // copyPath->setShortcut(Keybind::CopyPathAction);
-  // copyFileName->setShortcut(Keybind::CopyNameAction);
+  copyPath->setShortcut(Keybind::CopyPathAction);
+  copyFileName->setShortcut(Keybind::CopyNameAction);
 
   utils->addAction(std::move(copy));
   utils->addAction(std::move(copyPath));
