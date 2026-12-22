@@ -13,8 +13,8 @@ void WinFileIndexerSelector::preferencesChanged(const FilePreferences &preferenc
     break;
   }
 
-  m_everything.setInstanceName(
-      QString::fromStdString(preferences.everythingInstance).trimmed().toStdWString());
+  m_everything.preferencesChanged(preferences);
+  m_windowsSearch.preferencesChanged(preferences);
 }
 
 AbstractFileIndexer &WinFileIndexerSelector::active() {

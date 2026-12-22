@@ -1,5 +1,6 @@
 #pragma once
 #include <common/file-category.hpp>
+#include "services/files-service/file-preferences.hpp"
 #include <qfuture.h>
 #include <filesystem>
 #include <optional>
@@ -13,6 +14,7 @@ struct RecentFilesParams {
 class AbstractRecentFilesProvider {
 public:
   virtual bool isAvailable() const = 0;
+  virtual void preferencesChanged(const FilePreferences &) {}
   virtual QFuture<std::vector<std::filesystem::path>> listAsync(const RecentFilesParams &params) = 0;
   virtual void recordAccess(const std::filesystem::path &) {}
 

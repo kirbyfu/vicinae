@@ -8,6 +8,7 @@
 #include <span>
 #include <string_view>
 #include <unordered_set>
+#include <vector>
 #include <common/file-category.hpp>
 #include "everything-file-indexer.hpp"
 
@@ -47,7 +48,8 @@ std::optional<std::wstring> categoryFilter(vicinae::FileCategory category) {
   return filter;
 }
 
-EverythingSearch buildSearch(std::string_view query, const IndexerQueryParams &params) {
+EverythingSearch buildSearch(std::string_view query, const IndexerQueryParams &params,
+                             const WinExcludedPaths &excluded) {
   EverythingSearch search{.maxResults = params.limit};
 
   if (query.starts_with(REGEX_PREFIX)) {
@@ -66,12 +68,23 @@ EverythingSearch buildSearch(std::string_view query, const IndexerQueryParams &p
     }
   }
 
+  // a quote still being typed would swallow the terms; the results are filtered as well
+  bool const openQuote = std::ranges::count(search.text, L'"') % 2 != 0;
+
+  if (!search.text.empty() && !search.regex && !openQuote) {
+    // after the text: Everything answers an exclusion in front of it (above all of "startwith:") much slower
+    if (std::wstring const terms = excluded.everythingExclusionTerms(); !terms.empty()) {
+      search.text += L' ' + terms;
+    }
+  }
+
   return search;
 }
 
 // The queries whose merged results get ranked by name.
 std::vector<EverythingSearch> rankedSearches(std::string_view nameQuery, const EverythingSearch &search,
-                                             const IndexerQueryParams &params) {
+                                             const IndexerQueryParams &params,
+                                             const WinExcludedPaths &excluded) {
   EverythingSearch matches = search;
 
   // search syntax can match on anything, not just the name: keep the most recent matches
@@ -82,7 +95,7 @@ std::vector<EverythingSearch> rankedSearches(std::string_view nameQuery, const E
 
   // Everything can't sort by relevance and any other order can cut the best names. Names starting with the
   // text come from their own query: it is nearly free, and sorted by name it starts with the exact ones.
-  EverythingSearch prefix = buildSearch("startwith:\"" + std::string{nameQuery} + '"', params);
+  EverythingSearch prefix = buildSearch("startwith:\"" + std::string{nameQuery} + '"', params, excluded);
 
   prefix.maxResults = std::max(PREFIX_CANDIDATE_POOL, params.limit);
   prefix.sort = EverythingSort::Name;
@@ -97,10 +110,16 @@ std::vector<EverythingSearch> rankedSearches(std::string_view nameQuery, const E
 EverythingFileIndexer::EverythingFileIndexer(ClientFactory connectClient)
     : m_connectClient(std::move(connectClient)) {}
 
-bool EverythingFileIndexer::ensureClient() const {
-  if (m_client && m_client->isConnected()) { return true; }
+EverythingFileIndexer::Settings EverythingFileIndexer::settingsSnapshot() const {
+  std::scoped_lock lock(m_settingsMutex);
+  return m_settings;
+}
 
-  m_client = m_connectClient(m_instanceName);
+bool EverythingFileIndexer::ensureClient(const std::wstring &instanceName) const {
+  if (m_client && m_clientInstanceName == instanceName && m_client->isConnected()) { return true; }
+
+  m_client = m_connectClient(instanceName);
+  m_clientInstanceName = m_client ? instanceName : std::wstring{};
 
   return m_client != nullptr;
 }
@@ -112,17 +131,35 @@ bool EverythingFileIndexer::isAvailable() const {
 
   if (!lock.owns_lock()) { return m_available; }
 
-  m_available = ensureClient();
+  m_available = ensureClient(settingsSnapshot().instanceName);
   return m_available;
 }
 
 void EverythingFileIndexer::setInstanceName(std::wstring name) {
-  std::scoped_lock lock(m_mutex);
+  std::scoped_lock lock(m_settingsMutex);
+  m_settings.instanceName = std::move(name);
+}
 
-  if (name == m_instanceName) { return; }
+void EverythingFileIndexer::setExcludedPaths(WinExcludedPaths excluded) {
+  auto next = std::make_shared<const WinExcludedPaths>(std::move(excluded));
+  std::scoped_lock lock(m_settingsMutex);
+  m_settings.excludedPaths = std::move(next);
+}
 
-  m_instanceName = std::move(name);
-  m_client.reset();
+void EverythingFileIndexer::preferencesChanged(const FilePreferences &preferences) {
+#if defined(Q_OS_WIN)
+  auto instance = QString::fromStdString(preferences.everythingInstance).trimmed().toStdWString();
+  auto excluded = std::make_shared<const WinExcludedPaths>(preferences.excludedIndexingPaths);
+  std::scoped_lock lock(m_settingsMutex);
+  m_settings.instanceName = std::move(instance);
+  m_settings.excludedPaths = std::move(excluded);
+#elif defined(Q_OS_LINUX)
+  auto excluded = std::make_shared<const WinExcludedPaths>(preferences.excludedIndexingPaths);
+  std::scoped_lock lock(m_settingsMutex);
+  m_settings.excludedPaths = std::move(excluded);
+#else
+  (void)preferences;
+#endif
 }
 
 std::vector<IndexerFileResult> EverythingFileIndexer::runQuery(const std::string &query,
@@ -130,7 +167,9 @@ std::vector<IndexerFileResult> EverythingFileIndexer::runQuery(const std::string
                                                                const std::function<bool()> &isCanceled) {
   if (params.limit <= 0) { return {}; }
 
-  EverythingSearch search = buildSearch(query, params);
+  Settings const settings = settingsSnapshot();
+  const WinExcludedPaths &excluded = *settings.excludedPaths;
+  EverythingSearch search = buildSearch(query, params, excluded);
 
   if (search.text.empty()) { return {}; }
 
@@ -138,7 +177,7 @@ std::vector<IndexerFileResult> EverythingFileIndexer::runQuery(const std::string
   std::string const nameQuery = QString::fromStdString(query).trimmed().toStdString();
   bool const rankByName = !search.regex && !nameQuery.empty();
   std::vector<EverythingSearch> const searches =
-      rankByName ? rankedSearches(nameQuery, search, params) : std::vector{std::move(search)};
+      rankByName ? rankedSearches(nameQuery, search, params, excluded) : std::vector{std::move(search)};
   std::vector<WinFileCandidate> candidates;
 
   {
@@ -147,7 +186,7 @@ std::vector<IndexerFileResult> EverythingFileIndexer::runQuery(const std::string
     // superseded while waiting behind another query: leave the client and its availability alone
     if (isCanceled()) { return {}; }
 
-    m_available = ensureClient();
+    m_available = ensureClient(settings.instanceName);
 
     if (!m_available) { return {}; }
 
@@ -181,6 +220,10 @@ std::vector<IndexerFileResult> EverythingFileIndexer::runQuery(const std::string
         if (seen.insert(candidate.path.native()).second) { candidates.emplace_back(std::move(candidate)); }
       }
     }
+  }
+
+  if (!excluded.empty()) {
+    std::erase_if(candidates, [&](const WinFileCandidate &c) { return excluded.contains(c.path); });
   }
 
   if (rankByName) { return rankedWinFileResults(std::move(candidates), nameQuery, params); }

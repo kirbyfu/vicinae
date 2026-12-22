@@ -1083,6 +1083,8 @@ elseif (WIN32)
 		src/services/selection/windows-selection-service.cpp
 		src/services/snippet/windows-snippet-server.hpp
 		src/services/snippet/windows-snippet-server.cpp
+		src/services/files-service/windows/excluded-paths.hpp
+		src/services/files-service/windows/excluded-paths.cpp
 		src/services/files-service/windows/win-file-candidates.hpp
 		src/services/files-service/windows/win-file-candidates.cpp
 		src/services/files-service/windows/wsearch/win-file-indexer.hpp
@@ -1934,10 +1936,12 @@ if (BUILD_TESTS AND UNIX AND NOT APPLE)
 		src/utils/utils.cpp
 		src/services/ai/fish-audio/fish-audio-transcript.cpp
 		src/services/files-service/abstract-file-indexer.hpp
+		src/services/files-service/windows/excluded-paths.cpp
 		src/services/files-service/windows/win-file-candidates.cpp
 		src/services/files-service/windows/everything/everything-file-indexer.cpp
 		tests/everything-file-indexer.cpp
 		tests/win-file-candidates.cpp
+		tests/win-excluded-paths.cpp
 		tests/file-category-filter.cpp
 		tests/win-terminal-launch.cpp
 		tests/pactl-audio-control.cpp

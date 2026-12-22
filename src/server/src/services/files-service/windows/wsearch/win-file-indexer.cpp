@@ -92,7 +92,20 @@ struct QuerySql {
   bool listing = false;
 };
 
-QuerySql buildQuerySql(const std::string &query, const IndexerQueryParams &params) {
+std::wstring exclusionPredicate(const WinExcludedPaths &excluded) {
+  std::wstring clause;
+
+  for (const std::wstring &prefix : excluded.prefixes()) {
+    if (!clause.empty()) { clause += L" AND "; }
+    QString const qPrefix = QString::fromStdWString(prefix);
+    clause += L"System.ItemPathDisplay NOT LIKE '" + escapeLikeTerm(qPrefix) + L"%'";
+  }
+
+  return clause;
+}
+
+QuerySql buildQuerySql(const std::string &query, const IndexerQueryParams &params,
+                       const WinExcludedPaths &excluded) {
   std::wstring predicate;
 
   for (QStringView word : QStringTokenizer{QString::fromUtf8(query), u' ', Qt::SkipEmptyParts}) {
@@ -102,18 +115,23 @@ QuerySql buildQuerySql(const std::string &query, const IndexerQueryParams &param
 
   std::optional<std::wstring> const categoryFilter =
       params.category ? categoryPredicate(*params.category) : std::nullopt;
+  std::wstring const exclusions = exclusionPredicate(excluded);
   std::wstring const columns = L" System.ItemPathDisplay, System.MIMEType, System.FileAttributes"
                                L" FROM SystemIndex WHERE SCOPE='file:' AND ";
 
   if (predicate.empty()) {
     if (!categoryFilter) { return {}; }
 
-    return {.text = L"SELECT TOP " + std::to_wstring(params.limit) + columns + *categoryFilter +
+    std::wstring where = *categoryFilter;
+    if (!exclusions.empty()) { where += L" AND " + exclusions; }
+
+    return {.text = L"SELECT TOP " + std::to_wstring(params.limit) + columns + where +
                     L" ORDER BY System.DateModified DESC",
             .listing = true};
   }
 
   if (categoryFilter) { predicate = L"(" + predicate + L") AND " + *categoryFilter; }
+  if (!exclusions.empty()) { predicate += L" AND " + exclusions; }
 
   return {.text = L"SELECT TOP " + std::to_wstring(candidateLimit(params.limit)) + columns + predicate};
 }
@@ -296,18 +314,25 @@ std::vector<IndexerFileResult> rankCandidates(std::vector<WinFileCandidate> cand
   return results;
 }
 
-std::vector<IndexerFileResult> runQuery(const std::string &query, const IndexerQueryParams &params) {
+std::vector<IndexerFileResult> runQuery(const std::string &query, const IndexerQueryParams &params,
+                                        const WinExcludedPaths &excluded) {
   if (params.limit <= 0) { return {}; }
 
-  QuerySql const sql = buildQuerySql(query, params);
+  QuerySql const sql = buildQuerySql(query, params, excluded);
 
   if (sql.text.empty()) { return {}; }
 
   ScopedCom com(COINIT_MULTITHREADED);
 
-  if (sql.listing) { return orderedWinFileResults(fetchCandidates(sql.text, params.limit), params); }
+  auto candidates = fetchCandidates(sql.text, sql.listing ? params.limit : candidateLimit(params.limit));
 
-  return rankCandidates(fetchCandidates(sql.text, candidateLimit(params.limit)), query, params);
+  if (!excluded.empty()) {
+    std::erase_if(candidates, [&](const WinFileCandidate &c) { return excluded.contains(c.path); });
+  }
+
+  if (sql.listing) { return orderedWinFileResults(std::move(candidates), params); }
+
+  return rankCandidates(std::move(candidates), query, params);
 }
 
 } // namespace
@@ -331,7 +356,20 @@ bool WinFileIndexer::isAvailable() const {
   return running;
 }
 
+void WinFileIndexer::preferencesChanged(const FilePreferences &preferences) {
+  auto excluded = std::make_shared<const WinExcludedPaths>(preferences.excludedIndexingPaths);
+  std::scoped_lock lock(m_settingsMutex);
+  m_excludedPaths = std::move(excluded);
+}
+
 QFuture<std::vector<IndexerFileResult>> WinFileIndexer::queryAsync(std::string_view query,
                                                                    const IndexerQueryParams &params) {
-  return QtConcurrent::run([params, q = std::string(query)]() { return runQuery(q, params); });
+  std::shared_ptr<const WinExcludedPaths> excluded;
+  {
+    std::scoped_lock lock(m_settingsMutex);
+    excluded = m_excludedPaths;
+  }
+  return QtConcurrent::run([params, q = std::string(query), excluded = std::move(excluded)]() {
+    return runQuery(q, params, *excluded);
+  });
 }

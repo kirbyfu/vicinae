@@ -8,6 +8,10 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#ifdef Q_OS_WIN
+#include <mutex>
+#include "services/files-service/windows/excluded-paths.hpp"
+#endif
 
 class FileService {
 
@@ -42,4 +46,8 @@ private:
   std::unique_ptr<AbstractFileIndexer> m_indexer;
   std::unique_ptr<AbstractRecentFilesProvider> m_recentFiles;
   std::optional<std::string> m_preferredTerminal;
+#ifdef Q_OS_WIN
+  mutable std::mutex m_excludedMutex;
+  std::shared_ptr<const WinExcludedPaths> m_excludedPaths = std::make_shared<WinExcludedPaths>();
+#endif
 };

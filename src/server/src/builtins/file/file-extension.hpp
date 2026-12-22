@@ -99,6 +99,12 @@ public:
                         "instance, the Everything 1.5 alpha runs as \"1.5a\"."),
       .required = false,
   };
+  PreferenceMeta excludedIndexingPaths{
+      .title = tr("Excluded folders"),
+      .description = tr("Folders or drives to exclude from file search results, including their subfolders."),
+      .kind = PreferenceMeta::Kind::Directories,
+      .required = false,
+  };
   PreferenceMeta terminal{
       .title = tr("Terminal"),
       .description = tr("Terminal used by \"Open Terminal Here\". Defaults to the Windows default terminal."),

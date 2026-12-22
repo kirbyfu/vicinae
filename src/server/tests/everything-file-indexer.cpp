@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <functional>
@@ -51,6 +52,16 @@ public:
 
   std::vector<EverythingSearch> searches;
   std::function<std::vector<WinFileCandidate>(const EverythingSearch &)> answer;
+  std::vector<std::wstring> instances() {
+    std::scoped_lock lock(m_mutex);
+    return m_instances;
+  }
+
+  void recordInstance(const std::wstring &name) {
+    std::scoped_lock lock(m_mutex);
+    m_instances.emplace_back(name);
+  }
+
   int connections = 0;
   bool fail = false;
 
@@ -58,6 +69,7 @@ private:
   std::mutex m_mutex;
   std::condition_variable m_changed;
   std::vector<std::wstring> m_seen;
+  std::vector<std::wstring> m_instances;
   bool m_open = false;
 };
 
@@ -80,11 +92,34 @@ private:
 };
 
 EverythingFileIndexer::ClientFactory fakeClients(Gate &gate) {
-  return [&gate](const std::wstring &) {
+  return [&gate](const std::wstring &instance) {
     ++gate.connections;
+    gate.recordInstance(instance);
     return std::make_unique<FakeClient>(gate);
   };
 }
+
+class RecordingClient : public EverythingClient {
+public:
+  struct State {
+    std::mutex mutex;
+    std::vector<EverythingSearch> searches;
+    std::vector<WinFileCandidate> candidates;
+  };
+
+  explicit RecordingClient(std::shared_ptr<State> state) : m_state(std::move(state)) {}
+
+  bool isConnected() override { return true; }
+
+  std::optional<std::vector<WinFileCandidate>> search(const EverythingSearch &search) override {
+    std::scoped_lock lock(m_state->mutex);
+    m_state->searches.emplace_back(search);
+    return m_state->candidates;
+  }
+
+private:
+  std::shared_ptr<State> m_state;
+};
 
 // what FileService::queryAsync hands to its callers
 QFuture<Results> chained(EverythingFileIndexer &indexer, std::string_view query) {
@@ -217,4 +252,124 @@ TEST_CASE("names starting with the text have their own query", "[everything]") {
     CHECK(gate.searches[0].text == L"folder: startwith:\"lord\"");
     CHECK(gate.searches[1].text == L"folder: lord");
   }
+}
+
+TEST_CASE("excluded folders are left out of Everything queries and post-filtered", "[everything][excluded]") {
+  auto state = std::make_shared<RecordingClient::State>();
+  state->candidates = {
+      {.path = "D:\\Secret", .isDirectory = true},
+      {.path = "D:\\Secret\\report.txt"},
+      {.path = "D:\\Secret2\\report.txt"},
+      {.path = "E:\\anything\\report.txt"},
+      {.path = "C:\\Work\\report.txt"},
+  };
+
+  EverythingFileIndexer indexer{
+      [state](const std::wstring &) { return std::make_unique<RecordingClient>(state); }};
+  indexer.setExcludedPaths(WinExcludedPaths{std::vector<std::string>{"D:/Secret/", "E:"}});
+
+  auto const results = indexer.queryAsync("report").result();
+
+  REQUIRE(state->searches.size() == 2);
+  CHECK(state->searches[0].text == L"startwith:\"report\" !\"D:\\Secret\\\" !\"E:\\\"");
+  CHECK(state->searches[1].text == L"report !\"D:\\Secret\\\" !\"E:\\\"");
+
+  REQUIRE(results.size() == 2);
+  std::vector<std::string> paths;
+  paths.reserve(results.size());
+  for (const auto &r : results) {
+    paths.emplace_back(r.path.string());
+  }
+  CHECK(std::ranges::find(paths, "D:\\Secret2\\report.txt") != paths.end());
+  CHECK(std::ranges::find(paths, "C:\\Work\\report.txt") != paths.end());
+}
+
+TEST_CASE("exclusion terms follow the text and its filters", "[everything][excluded]") {
+  auto state = std::make_shared<RecordingClient::State>();
+  EverythingFileIndexer indexer{
+      [state](const std::wstring &) { return std::make_unique<RecordingClient>(state); }};
+  indexer.setExcludedPaths(WinExcludedPaths{std::vector<std::string>{"D:\\", "C:\\Temp"}});
+
+  (void)indexer.queryAsync("a | b").result();
+  (void)indexer.queryAsync("notes", {.category = vicinae::FileCategory::Directory}).result();
+  (void)indexer.queryAsync("", {.category = vicinae::FileCategory::Directory}).result();
+  (void)indexer.queryAsync("   ").result();
+  (void)indexer.queryAsync("\"open quote").result();
+
+  REQUIRE(state->searches.size() == 5);
+  CHECK(state->searches[0].text == L"a | b !\"D:\\\" !\"C:\\Temp\\\"");
+  CHECK(state->searches[1].text == L"folder: startwith:\"notes\" !\"D:\\\" !\"C:\\Temp\\\"");
+  CHECK(state->searches[2].text == L"folder: notes !\"D:\\\" !\"C:\\Temp\\\"");
+  CHECK(state->searches[3].text == L"folder: !\"D:\\\" !\"C:\\Temp\\\"");
+  CHECK(state->searches[4].text == L"\"open quote");
+}
+
+TEST_CASE("regex queries skip exclusion terms and post-filter candidates", "[everything][excluded]") {
+  auto state = std::make_shared<RecordingClient::State>();
+  state->candidates = {
+      {.path = "D:\\Secret\\alpha.txt"},
+      {.path = "C:\\Work\\alpha.txt"},
+  };
+
+  EverythingFileIndexer indexer{
+      [state](const std::wstring &) { return std::make_unique<RecordingClient>(state); }};
+  indexer.setExcludedPaths(WinExcludedPaths{std::vector<std::string>{"D:\\Secret"}});
+
+  auto const results = indexer.queryAsync("@alpha.*").result();
+
+  REQUIRE(state->searches.size() == 1);
+  CHECK(state->searches[0].regex);
+  CHECK(state->searches[0].text == L"alpha.*");
+  REQUIRE(results.size() == 1);
+  CHECK(results[0].path == "C:\\Work\\alpha.txt");
+}
+
+TEST_CASE("updating exclusions applies on the next query without restart", "[everything][excluded]") {
+  auto state = std::make_shared<RecordingClient::State>();
+  state->candidates = {
+      {.path = "D:\\Archive\\doc.txt"},
+      {.path = "C:\\Work\\doc.txt"},
+  };
+
+  EverythingFileIndexer indexer{
+      [state](const std::wstring &) { return std::make_unique<RecordingClient>(state); }};
+
+  CHECK(indexer.queryAsync("doc").result().size() == 2);
+
+  indexer.setExcludedPaths(WinExcludedPaths{std::vector<std::string>{"D:\\Archive"}});
+  auto const filtered = indexer.queryAsync("doc").result();
+  REQUIRE(filtered.size() == 1);
+  CHECK(filtered[0].path == "C:\\Work\\doc.txt");
+
+  indexer.setExcludedPaths(WinExcludedPaths{});
+  CHECK(indexer.queryAsync("doc").result().size() == 2);
+
+  FilePreferences prefs;
+  prefs.excludedIndexingPaths = {"C:\\Work"};
+  indexer.preferencesChanged(prefs);
+  auto const viaPrefs = indexer.queryAsync("doc").result();
+  REQUIRE(viaPrefs.size() == 1);
+  CHECK(viaPrefs[0].path == "D:\\Archive\\doc.txt");
+}
+
+TEST_CASE("updating settings does not block behind an in-flight query", "[everything][excluded]") {
+  Gate gate;
+  EverythingFileIndexer indexer{fakeClients(gate)};
+
+  auto running = chained(indexer, "slow");
+  REQUIRE(gate.waitForQueries(1));
+
+  // If either call took m_mutex, it would deadlock here because gate is still closed.
+  indexer.setInstanceName(L"1.5a");
+  indexer.setExcludedPaths(WinExcludedPaths{std::vector<std::string>{"D:\\"}});
+
+  gate.open();
+  REQUIRE(running.result().size() == 1);
+
+  auto const after = indexer.queryAsync("next").result();
+  REQUIRE(after.size() == 1);
+  CHECK(gate.connections == 2);
+  CHECK(gate.instances() == std::vector<std::wstring>{L"", L"1.5a"});
+  REQUIRE(gate.seen().size() == 2);
+  CHECK(gate.seen()[1] == L"next !\"D:\\\"");
 }

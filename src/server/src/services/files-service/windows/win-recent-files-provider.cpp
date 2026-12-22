@@ -57,7 +57,7 @@ bool matchesCategory(const fs::path &path, const RecentFilesParams &params) {
   return winFileCategory({.path = path, .isDirectory = fs::is_directory(path, ec)}) == *params.category;
 }
 
-std::vector<fs::path> listRecent(const RecentFilesParams &params) {
+std::vector<fs::path> listRecent(const RecentFilesParams &params, const WinExcludedPaths &excluded) {
   std::vector<fs::path> result;
   if (params.limit <= 0) return result;
 
@@ -86,7 +86,7 @@ std::vector<fs::path> listRecent(const RecentFilesParams &params) {
     if (std::ssize(result) >= params.limit) break;
 
     auto target = shortcutTarget(entry.lnk);
-    if (!target || !fs::exists(*target, ec)) continue;
+    if (!target || excluded.contains(*target) || !fs::exists(*target, ec)) continue;
     if (!seen.insert(caseFoldedKey(*target)).second) continue;
     if (!matchesCategory(*target, params)) continue;
 
@@ -98,8 +98,20 @@ std::vector<fs::path> listRecent(const RecentFilesParams &params) {
 
 } // namespace
 
+void WinRecentFilesProvider::preferencesChanged(const FilePreferences &preferences) {
+  auto excluded = std::make_shared<const WinExcludedPaths>(preferences.excludedIndexingPaths);
+  std::scoped_lock lock(m_settingsMutex);
+  m_excludedPaths = std::move(excluded);
+}
+
 QFuture<std::vector<fs::path>> WinRecentFilesProvider::listAsync(const RecentFilesParams &params) {
-  return QtConcurrent::run([params] { return listRecent(params); });
+  std::shared_ptr<const WinExcludedPaths> excluded;
+  {
+    std::scoped_lock lock(m_settingsMutex);
+    excluded = m_excludedPaths;
+  }
+  return QtConcurrent::run(
+      [params, excluded = std::move(excluded)] { return listRecent(params, *excluded); });
 }
 
 void WinRecentFilesProvider::recordAccess(const fs::path &path) {

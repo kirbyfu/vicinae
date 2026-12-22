@@ -27,6 +27,7 @@ struct FilePreferences {
 #elif defined(Q_OS_WIN)
   FileSearchBackend searchBackend = FileSearchBackend::Auto;
   std::string everythingInstance;
+  std::vector<std::string> excludedIndexingPaths;
   std::string terminal = std::string(DEFAULT_FILE_TERMINAL);
 #endif
 };

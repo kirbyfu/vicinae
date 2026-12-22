@@ -64,6 +64,14 @@ std::vector<IndexerFileResult> FileService::applyVisitHistory(std::vector<Indexe
 
   if (picked.empty()) { return results; }
 
+#ifdef Q_OS_WIN
+  std::shared_ptr<const WinExcludedPaths> excluded;
+  {
+    std::scoped_lock lock(m_excludedMutex);
+    excluded = m_excludedPaths;
+  }
+#endif
+
   struct Ranked {
     IndexerFileResult result;
     Affinity affinity;
@@ -87,6 +95,9 @@ std::vector<IndexerFileResult> FileService::applyVisitHistory(std::vector<Indexe
   // files opened from this text before that the indexer did not return (e.g. outside its window)
   for (const auto &[key, entry] : picked) {
     if (seen.contains(key)) { continue; }
+#ifdef Q_OS_WIN
+    if (excluded->contains(entry.first)) { continue; }
+#endif
 
     fs::path const path = QString::fromStdString(entry.first).toStdWString();
     std::error_code ec;
@@ -134,8 +145,14 @@ void FileService::preferencesChanged(const FilePreferences &preferences) {
   } else {
     m_preferredTerminal = preferences.terminal;
   }
+  {
+    auto excluded = std::make_shared<const WinExcludedPaths>(preferences.excludedIndexingPaths);
+    std::scoped_lock lock(m_excludedMutex);
+    m_excludedPaths = std::move(excluded);
+  }
 #endif
   m_indexer->preferencesChanged(preferences);
+  m_recentFiles->preferencesChanged(preferences);
 }
 
 bool FileService::isAvailable() const { return m_indexer->isAvailable(); }
