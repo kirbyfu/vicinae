@@ -101,8 +101,28 @@ Machine-specific settings go in `build-local.env.bat` (gitignored, see `build-lo
    `tests/everything-file-indexer.cpp` runs against a fake. Why: `cancel()` stopped at `FileService`'s `.then()`, so
    every keystroke's query still ran one after another and the newest text waited for all of them. Good upstream PR
    candidate, but upstream's minimum is Qt 6.9.
+16. `feat(file-search): add a folders-only shortcut`
+   `Keybind::ToggleFoldersOnly` (Ctrl+Shift+F) switches the current file search to folders and back to the previous
+   category, also with no results (`emptyActionPanel()`). The toggle isn't persisted, choosing in the dropdown is
+   (`FileCategoryFilterState`). Why: narrowing after typing needed the mouse or Ctrl+P plus typing a category.
+17. `feat(file-search): open a terminal at files and folders`
+   "Open Terminal Here" (Ctrl+Shift+T) through `AbstractAppDatabase::openTerminalAt` (Windows only), with a "Terminal"
+   preference under System files that defaults to the Windows default terminal. Arguments per terminal are built in
+   `win-terminal-launch.hpp`. `fix(file-search): restore the copy path shortcut` re-enables Ctrl+Shift+, and
+   Ctrl+Shift+. for copying the path and name.
+18. `feat(file-search): rank Everything results from a better candidate pool`
+   Plain text runs two name-sorted Everything queries (`startwith:"text"`, then all matches, pool of 5000) instead of
+   one date-sorted one; `rankedWinFileResults` ranks by kind of name match, fuzzy score, then date. Search syntax,
+   regexes and listings keep the date sort. Why: exact names were cut before ranking, and Everything answers a
+   name-sorted query in less than half the time. A running Everything 1.4 query can't be abandoned: it doesn't take the
+   next one until it is done (measured). Trade-off: with more than 5000 matches the newest ones can be cut.
+19. `feat(file-search): exclude folders and drives on Windows`
+   "Excluded folders" under System files (`excludedIndexingPaths`, Linux's key). `WinExcludedPaths` filters Everything,
+   Windows Search, recent files and re-added learned picks. Everything also gets `!"X:\folder\"` terms, *after* the
+   text: in front they make `startwith:` several times slower. `EverythingFileIndexer` settings have their own mutex,
+   so changing a preference no longer waits for a running query.
 
-Patches 1–4 had no matching upstream PR/issue as of 2026-10-07; 5–15 weren't checked. Once upstream ships a patch's
+Patches 1–4 had no matching upstream PR/issue as of 2026-10-07; 5–19 weren't checked. Once upstream ships a patch's
 change, the merge usually absorbs it; if upstream solved it differently, `git revert` the patch and remove its entry
 here.
 
