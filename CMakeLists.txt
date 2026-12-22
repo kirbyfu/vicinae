@@ -198,6 +198,7 @@ if (NOT WIN32)
 	add_subdirectory(${LIB_DIR}/xdgpp)
 endif()
 add_subdirectory(${LIB_DIR}/fuzzy)
+add_subdirectory(${LIB_DIR}/file-index)
 add_subdirectory(${LIB_DIR}/crypto)
 
 if (APPLE AND BUNDLE_SOULVER_CORE)
