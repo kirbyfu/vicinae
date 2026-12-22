@@ -17,6 +17,8 @@ public:
 
   void rebuildIndex();
 
+  // Drop a superseded query with QFuture::cancelChain(): cancel() stops at the returned continuation and
+  // the indexer still runs the query.
   QFuture<std::vector<IndexerFileResult>> queryAsync(std::string_view query,
                                                      const IndexerQueryParams &params = {});
 

@@ -1,4 +1,5 @@
 #include <QtConcurrent/QtConcurrentRun>
+#include <QPromise>
 #include <qlogging.h>
 #include <qstring.h>
 #include <algorithm>
@@ -8,8 +9,6 @@
 #include <string_view>
 #include <common/file-category.hpp>
 #include "everything-file-indexer.hpp"
-#include "everything-pipe-client.hpp"
-#include "everything-window-client.hpp"
 
 namespace {
 
@@ -67,15 +66,13 @@ EverythingSearch buildSearch(std::string_view query, const IndexerQueryParams &p
 
 } // namespace
 
-std::unique_ptr<EverythingClient> connectEverythingClient(const std::wstring &instanceName) {
-  if (auto pipe = EverythingPipeClient::connect(instanceName)) { return pipe; }
-  return EverythingWindowClient::connect();
-}
+EverythingFileIndexer::EverythingFileIndexer(ClientFactory connectClient)
+    : m_connectClient(std::move(connectClient)) {}
 
 bool EverythingFileIndexer::ensureClient() const {
   if (m_client && m_client->isConnected()) { return true; }
 
-  m_client = connectEverythingClient(m_instanceName);
+  m_client = m_connectClient(m_instanceName);
 
   return m_client != nullptr;
 }
@@ -101,7 +98,8 @@ void EverythingFileIndexer::setInstanceName(std::wstring name) {
 }
 
 std::vector<IndexerFileResult> EverythingFileIndexer::runQuery(const std::string &query,
-                                                               const IndexerQueryParams &params) {
+                                                               const IndexerQueryParams &params,
+                                                               const std::function<bool()> &isCanceled) {
   if (params.limit <= 0) { return {}; }
 
   EverythingSearch search = buildSearch(query, params);
@@ -113,12 +111,17 @@ std::vector<IndexerFileResult> EverythingFileIndexer::runQuery(const std::string
   std::string const nameQuery = QString::fromStdString(query).trimmed().toStdString();
   bool const rankByName = !search.regex && !nameQuery.empty();
 
-  if (rankByName) { search.maxResults = std::max(MIN_CANDIDATE_POOL, params.limit * CANDIDATE_POOL_MULTIPLIER); }
+  if (rankByName) {
+    search.maxResults = std::max(MIN_CANDIDATE_POOL, params.limit * CANDIDATE_POOL_MULTIPLIER);
+  }
 
   std::vector<WinFileCandidate> candidates;
 
   {
     std::scoped_lock lock(m_mutex);
+
+    // superseded while waiting behind another query: leave the client and its availability alone
+    if (isCanceled()) { return {}; }
 
     m_available = ensureClient();
 
@@ -150,5 +153,8 @@ std::vector<IndexerFileResult> EverythingFileIndexer::runQuery(const std::string
 
 QFuture<std::vector<IndexerFileResult>> EverythingFileIndexer::queryAsync(std::string_view query,
                                                                           const IndexerQueryParams &params) {
-  return QtConcurrent::run([this, params, q = std::string(query)]() { return runQuery(q, params); });
+  return QtConcurrent::run(
+      [this, params, q = std::string(query)](QPromise<std::vector<IndexerFileResult>> &promise) {
+        promise.addResult(runQuery(q, params, [&promise] { return promise.isCanceled(); }));
+      });
 }

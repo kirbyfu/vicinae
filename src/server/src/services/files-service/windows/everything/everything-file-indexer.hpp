@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -8,6 +9,10 @@
 
 class EverythingFileIndexer : public AbstractFileIndexer {
 public:
+  using ClientFactory = std::function<std::unique_ptr<EverythingClient>(const std::wstring &instanceName)>;
+
+  explicit EverythingFileIndexer(ClientFactory connectClient = connectEverythingClient);
+
   void start() override {}
   void rebuildIndex() override {}
   void preferencesChanged(const FilePreferences &) override {}
@@ -21,8 +26,10 @@ public:
 
 private:
   bool ensureClient() const;
-  std::vector<IndexerFileResult> runQuery(const std::string &query, const IndexerQueryParams &params);
+  std::vector<IndexerFileResult> runQuery(const std::string &query, const IndexerQueryParams &params,
+                                          const std::function<bool()> &isCanceled);
 
+  ClientFactory m_connectClient;
   mutable std::mutex m_mutex;
   mutable std::unique_ptr<EverythingClient> m_client;
   // last known availability, served to UI-thread callers while a query holds m_mutex

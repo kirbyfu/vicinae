@@ -120,6 +120,7 @@ void RootSearchModel::setFilter(const QString &text) {
   auto query = text.toStdString();
   if (query == m_query) return;
   m_query = std::move(query);
+  if (m_fileWatcher.isRunning()) { m_fileWatcher.future().cancelChain(); }
   setSelectFirstOnReset(true);
   scope().clearActions();
 
@@ -307,13 +308,13 @@ bool RootSearchModel::fileSearchApplicable() const {
 
 void RootSearchModel::startFileSearch() {
   if (!fileSearchApplicable()) return;
-  if (m_fileWatcher.isRunning()) { m_fileWatcher.cancel(); }
+  if (m_fileWatcher.isRunning()) { m_fileWatcher.future().cancelChain(); }
   m_fileSearchQuery = m_query;
   m_fileWatcher.setFuture(m_fileService->queryAsync(m_query));
 }
 
 void RootSearchModel::handleFileSearchFinished() {
-  if (!m_fileWatcher.isFinished() || m_fileSearchQuery != m_query) return;
+  if (!m_fileWatcher.isFinished() || m_fileWatcher.isCanceled() || m_fileSearchQuery != m_query) return;
   scope().setLoading(false);
   m_filesSource->setFiles(m_fileWatcher.result());
   m_fileSearchQuery.clear();

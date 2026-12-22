@@ -1086,6 +1086,7 @@ elseif (WIN32)
 		src/services/files-service/windows/wsearch/win-file-indexer.hpp
 		src/services/files-service/windows/wsearch/win-file-indexer.cpp
 		src/services/files-service/windows/everything/everything-client.hpp
+		src/services/files-service/windows/everything/everything-client.cpp
 		src/services/files-service/windows/everything/everything-window-client.hpp
 		src/services/files-service/windows/everything/everything-window-client.cpp
 		src/services/files-service/windows/everything/everything-pipe-client.hpp
@@ -1930,6 +1931,10 @@ if (BUILD_TESTS AND UNIX AND NOT APPLE)
 		src/extension/views/deferred-actions-loader.cpp
 		src/utils/utils.cpp
 		src/services/ai/fish-audio/fish-audio-transcript.cpp
+		src/services/files-service/abstract-file-indexer.hpp
+		src/services/files-service/windows/win-file-candidates.cpp
+		src/services/files-service/windows/everything/everything-file-indexer.cpp
+		tests/everything-file-indexer.cpp
 		tests/pactl-audio-control.cpp
 		tests/fish-audio-transcript.cpp
 		tests/clipboard-mime.cpp
@@ -1938,7 +1943,7 @@ if (BUILD_TESTS AND UNIX AND NOT APPLE)
 		tests/render-tree.cpp
 		tests/deferred-actions-loader.cpp
 	)
-	target_link_libraries(${TEST_TARGET} PRIVATE vicinae::common Qt6::Concurrent glaze::glaze)
+	target_link_libraries(${TEST_TARGET} PRIVATE vicinae::common vicinae::fuzzy Qt6::Concurrent glaze::glaze)
 	target_link_libraries(${TEST_TARGET} PRIVATE Catch2::Catch2WithMain Qt6::Core Qt6::Gui)
 	target_compile_features(${TEST_TARGET} PUBLIC cxx_std_23)
 endif()

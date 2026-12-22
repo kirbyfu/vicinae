@@ -68,7 +68,7 @@ void SearchFilesViewHost::initialize() {
 void SearchFilesViewHost::loadInitialData() { renderEmptyQuery(); }
 
 void SearchFilesViewHost::textChanged(const QString &text) {
-  if (m_pendingResults.isRunning()) m_pendingResults.cancel();
+  if (m_pendingResults.isRunning()) m_pendingResults.future().cancelChain();
   if (m_pendingRecent.isRunning()) m_pendingRecent.cancel();
 
   if (text.isEmpty()) {
@@ -143,7 +143,7 @@ void SearchFilesViewHost::renderEmptyQuery() {
 void SearchFilesViewHost::startIndexedSearch(const QString &query) {
   auto fileService = context()->services->fileService();
 
-  if (m_pendingResults.isRunning()) m_pendingResults.cancel();
+  if (m_pendingResults.isRunning()) m_pendingResults.future().cancelChain();
 
   m_lastSearchText = query;
   m_resultMode = ResultMode::IndexedSearch;

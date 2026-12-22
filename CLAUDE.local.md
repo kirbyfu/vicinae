@@ -94,8 +94,15 @@ Machine-specific settings go in `build-local.env.bat` (gitignored, see `build-lo
    toggle and the "What's New" notice are gone; `telemetry.system_info` is still parsed (so configs stay valid) but
    does nothing. Why: the user wants no telemetry in this fork. Never send upstream. On merge conflicts keep it
    removed, and check `git grep -i telemetry` for new senders after every merge.
+15. `fix(windows): discard superseded Everything queries`
+   File and root search drop a superseded query with `QFuture::cancelChain()` (Qt 6.10+), and
+   `EverythingFileIndexer::runQuery` checks its own caller's future once it holds the lock, before touching
+   Everything. Its client factory is injectable (`everything-client.cpp` has the real one), so
+   `tests/everything-file-indexer.cpp` runs against a fake. Why: `cancel()` stopped at `FileService`'s `.then()`, so
+   every keystroke's query still ran one after another and the newest text waited for all of them. Good upstream PR
+   candidate, but upstream's minimum is Qt 6.9.
 
-Patches 1–4 had no matching upstream PR/issue as of 2026-10-07; 5–13 weren't checked. Once upstream ships a patch's
+Patches 1–4 had no matching upstream PR/issue as of 2026-10-07; 5–15 weren't checked. Once upstream ships a patch's
 change, the merge usually absorbs it; if upstream solved it differently, `git revert` the patch and remove its entry
 here.
 
