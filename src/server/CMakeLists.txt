@@ -1059,6 +1059,7 @@ if (APPLE)
 	endif()
 
 elseif (WIN32)
+	list(APPEND LIBS vicinae::file-index)
 	list(APPEND SRCS
 		src/app-platform.cpp
 		src/ui/image/win-file-icon-loader.hpp
@@ -1097,6 +1098,8 @@ elseif (WIN32)
 		src/services/files-service/windows/everything/everything-pipe-client.cpp
 		src/services/files-service/windows/everything/everything-file-indexer.hpp
 		src/services/files-service/windows/everything/everything-file-indexer.cpp
+		src/services/files-service/windows/native/native-file-indexer.hpp
+		src/services/files-service/windows/native/native-file-indexer.cpp
 		src/services/files-service/windows/win-file-indexer-selector.hpp
 		src/services/files-service/windows/win-file-indexer-selector.cpp
 		src/services/files-service/windows/win-recent-files-provider.hpp
@@ -1939,6 +1942,7 @@ if (BUILD_TESTS AND UNIX AND NOT APPLE)
 		src/services/files-service/windows/excluded-paths.cpp
 		src/services/files-service/windows/win-file-candidates.cpp
 		src/services/files-service/windows/everything/everything-file-indexer.cpp
+		src/services/root-item-manager/visit-tracker.cpp
 		tests/everything-file-indexer.cpp
 		tests/win-file-candidates.cpp
 		tests/win-excluded-paths.cpp

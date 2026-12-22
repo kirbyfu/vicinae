@@ -83,11 +83,13 @@ public:
   PreferenceMeta searchBackend{
       .title = tr("Search backend"),
       .description =
-          tr("Automatic uses Everything when it is running and falls back to Windows Search otherwise."),
+          tr("Automatic uses Vicinae's own index, and Everything while that is being built or for its search "
+             "syntax (wildcards, paths, @regex). Windows Search is the last resort."),
       .options =
           [] {
             return std::vector<Preference::DropdownData::Option>{
                 option(FileSearchBackend::Auto, tr("Automatic")),
+                option(FileSearchBackend::Vicinae, tr("Vicinae index")),
                 option(FileSearchBackend::WindowsSearch, tr("Windows Search")),
                 option(FileSearchBackend::Everything, tr("Everything")),
             };

@@ -1,6 +1,7 @@
 #pragma once
 #include <common/file-category.hpp>
 #include "services/files-service/file-preferences.hpp"
+#include "services/root-item-manager/visit-tracker.hpp"
 #include <qfuture.h>
 #include <qobject.h>
 #include <qtmetamacros.h>
@@ -15,6 +16,8 @@ struct IndexerFileResult {
   double rank;
   vicinae::FileCategory category = vicinae::FileCategory::Other;
   std::optional<std::string> mimeType;
+  // ties the file to the search text through past picks, filled in by the file service
+  VisitTracker::QueryAffinity affinity;
 };
 
 struct IndexerQueryParams {
@@ -49,6 +52,17 @@ public:
   virtual QFuture<std::vector<IndexerFileResult>> queryAsync(std::string_view view,
                                                              const IndexerQueryParams &params = {}) = 0;
   virtual bool isAvailable() const = 0;
+  // Results come from memory within a few milliseconds: worth a short wait instead of showing them late.
+  virtual bool answersInstantly() const { return false; }
+
+  struct KnownFile {
+    bool exists = false;
+    bool isDirectory = false;
+  };
+
+  // What the index knows about a path, without touching the disk. Null when it can't tell.
+  virtual std::optional<KnownFile> lookUp(const std::filesystem::path &) const { return std::nullopt; }
+
   virtual std::chrono::milliseconds queryDebounce() const { return DEFAULT_QUERY_DEBOUNCE; }
 
   virtual ~AbstractFileIndexer() = default;

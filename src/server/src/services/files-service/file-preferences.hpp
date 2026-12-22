@@ -10,12 +10,12 @@
 #ifdef Q_OS_WIN
 inline constexpr std::string_view DEFAULT_FILE_TERMINAL = "default";
 
-enum class FileSearchBackend { Auto, WindowsSearch, Everything };
+enum class FileSearchBackend { Auto, WindowsSearch, Everything, Vicinae };
 
 template <> struct glz::meta<FileSearchBackend> {
   using enum FileSearchBackend;
-  static constexpr auto value =
-      glz::enumerate("auto", Auto, "windows-search", WindowsSearch, "everything", Everything);
+  static constexpr auto value = glz::enumerate("auto", Auto, "windows-search", WindowsSearch, "everything",
+                                               Everything, "vicinae", Vicinae);
 };
 #endif
 

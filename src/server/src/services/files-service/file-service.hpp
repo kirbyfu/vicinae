@@ -2,6 +2,7 @@
 #include "services/files-service/abstract-file-indexer.hpp"
 #include "services/files-service/abstract-recent-files-provider.hpp"
 #include "services/root-item-manager/visit-tracker.hpp"
+#include <QThreadPool>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -28,6 +29,10 @@ public:
   QFuture<std::vector<IndexerFileResult>> queryAsync(std::string_view query,
                                                      const IndexerQueryParams &params = {});
 
+  // Gives an indexer that answers from memory a moment to finish, so that its results can be shown together
+  // with everything else. True when `future` is done.
+  bool waitBriefly(const QFuture<std::vector<IndexerFileResult>> &future) const;
+
   QFuture<std::vector<std::filesystem::path>> recentFilesAsync(const RecentFilesParams &params = {});
   // `query` is the search text the file was opened from, used to rank it first for that text again
   void recordAccess(const std::filesystem::path &path, std::string_view query = {});
@@ -36,6 +41,7 @@ public:
   const std::optional<std::string> &preferredTerminal() const { return m_preferredTerminal; }
 
   FileService();
+  ~FileService();
 
 private:
   std::vector<IndexerFileResult> applyVisitHistory(std::vector<IndexerFileResult> results,
@@ -43,6 +49,8 @@ private:
                                                    const IndexerQueryParams &params) const;
 
   VisitTracker m_visits;
+  // of its own: the global pool can be busy with slow work, and typing waits for this
+  QThreadPool m_pool;
   std::unique_ptr<AbstractFileIndexer> m_indexer;
   std::unique_ptr<AbstractRecentFilesProvider> m_recentFiles;
   std::optional<std::string> m_preferredTerminal;

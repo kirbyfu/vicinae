@@ -15,6 +15,7 @@
 
 #include <QString>
 #include <QtCore/qfuture.h>
+#include <QSemaphore>
 #include <algorithm>
 #include <unordered_set>
 #include "vicinae.hpp"
@@ -22,6 +23,9 @@
 namespace fs = std::filesystem;
 
 namespace {
+
+// long enough for the in-memory index, short enough not to be felt while typing
+constexpr std::chrono::milliseconds INSTANT_ANSWER_TIMEOUT{40};
 
 std::string visitKey(const fs::path &path) { return QString::fromStdWString(path.wstring()).toStdString(); }
 
@@ -45,10 +49,9 @@ QFuture<std::vector<IndexerFileResult>> FileService::queryAsync(std::string_view
                                                                 const IndexerQueryParams &params) {
   // async launch: re-adding previously opened files stats them, which must not run on the UI thread
   return m_indexer->queryAsync(query, params)
-      .then(QtFuture::Launch::Async,
-            [this, q = std::string(query), params](std::vector<IndexerFileResult> results) {
-              return applyVisitHistory(std::move(results), q, params);
-            });
+      .then(&m_pool, [this, q = std::string(query), params](std::vector<IndexerFileResult> results) {
+        return applyVisitHistory(std::move(results), q, params);
+      });
 }
 
 std::vector<IndexerFileResult> FileService::applyVisitHistory(std::vector<IndexerFileResult> results,
@@ -100,12 +103,17 @@ std::vector<IndexerFileResult> FileService::applyVisitHistory(std::vector<Indexe
 #endif
 
     fs::path const path = QString::fromStdString(entry.first).toStdWString();
-    std::error_code ec;
-    auto const status = fs::status(path, ec);
+    auto known = m_indexer->lookUp(path);
 
-    if (ec || !fs::exists(status)) { continue; }
+    if (!known) {
+      std::error_code ec;
+      auto const status = fs::status(path, ec);
+      known = {.exists = !ec && fs::exists(status), .isDirectory = !ec && fs::is_directory(status)};
+    }
 
-    auto const category = vicinae::fileCategoryFor(path, fs::is_directory(status));
+    if (!known->exists) { continue; }
+
+    auto const category = vicinae::fileCategoryFor(path, known->isDirectory);
 
     if (params.category && *params.category != category) { continue; }
 
@@ -121,10 +129,28 @@ std::vector<IndexerFileResult> FileService::applyVisitHistory(std::vector<Indexe
 
   for (size_t i = 0; i < end; ++i) {
     ranked[i].result.rank = static_cast<double>(end - i);
+    ranked[i].result.affinity = ranked[i].affinity;
     results.emplace_back(std::move(ranked[i].result));
   }
 
   return results;
+}
+
+FileService::~FileService() {
+  m_pool.clear(); // what still runs uses the indexer
+  m_pool.waitForDone();
+}
+
+bool FileService::waitBriefly(const QFuture<std::vector<IndexerFileResult>> &future) const {
+  if (!m_indexer->answersInstantly()) { return false; }
+
+  // QFuture has no timed wait
+  auto finished = std::make_shared<QSemaphore>();
+  QFuture<std::vector<IndexerFileResult>> copy = future;
+  copy.then(QtFuture::Launch::Sync,
+            [finished](const QFuture<std::vector<IndexerFileResult>> &) { finished->release(); });
+
+  return finished->tryAcquire(1, INSTANT_ANSWER_TIMEOUT);
 }
 
 void FileService::rebuildIndex() { m_indexer->rebuildIndex(); }
