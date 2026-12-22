@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <QString>
 #include "services/files-service/windows/excluded-paths.hpp"
@@ -15,7 +16,7 @@ TEST_CASE("folder exclusion matches self and descendants but not sibling prefixe
   CHECK(excluded.contains("D:\\foo\\bar\\baz.txt"));
   CHECK(excluded.contains(std::string{"D:\\foo\\bar\\baz.txt"}));
   CHECK(excluded.contains("D:\\\\foo\\\\bar.txt"));
-  CHECK(excluded.contains(L"D:\\foo\\bar.txt"));
+  CHECK(excluded.contains(std::wstring_view{L"D:\\foo\\bar.txt"}));
   CHECK(excluded.contains(std::filesystem::path{"D:\\foo\\bar.txt"}));
   CHECK(excluded.contains(QStringLiteral("c:\\program files\\my app\\bin\\app.exe")));
 
