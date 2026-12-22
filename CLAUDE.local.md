@@ -88,6 +88,12 @@ Machine-specific settings go in `build-local.env.bat` (gitignored, see `build-lo
    `readShortcutInfo` reads `SLDF_RUNAS_USER` into `Win32ShortcutApp::runAsAdmin`; `launch()` elevates those
    shortcuts (apps, and `.lnk` files opened through `ShellOpenApp`). Why: ShellExecute's `open` verb ignores a
    shortcut's "Run as administrator" checkbox, so such shortcuts ran unelevated. Good upstream PR candidate.
+14. `feat: remove telemetry`
+   `TelemetryService` no longer collects or sends anything (no timer, no `/telemetry/system-info` request, no user id
+   generated); only `forget()` stays, for the user-triggered "Forget Past Vicinae Telemetry" command. The settings
+   toggle and the "What's New" notice are gone; `telemetry.system_info` is still parsed (so configs stay valid) but
+   does nothing. Why: the user wants no telemetry in this fork. Never send upstream. On merge conflicts keep it
+   removed, and check `git grep -i telemetry` for new senders after every merge.
 
 Patches 1–4 had no matching upstream PR/issue as of 2026-10-07; 5–13 weren't checked. Once upstream ships a patch's
 change, the merge usually absorbs it; if upstream solved it differently, `git revert` the patch and remove its entry

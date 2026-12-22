@@ -105,24 +105,6 @@ Flickable {
             }
         }
 
-        SettingsSectionLabel {
-            text: qsTr("Privacy")
-            Layout.topMargin: 24
-            Layout.bottomMargin: 10
-        }
-
-        SettingsGroup {
-            SettingsRow {
-                label: qsTr("Basic usage statistics")
-                description: qsTr("Send basic system and vicinae installation information on startup to help improve Vicinae.")
-                showSeparator: false
-                SettingsToggle {
-                    checked: root.model.telemetrySystemInfo
-                    onToggled: checked => root.model.telemetrySystemInfo = checked
-                }
-            }
-        }
-
         Item {
             Layout.preferredHeight: 24
         }

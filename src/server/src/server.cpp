@@ -416,7 +416,7 @@ int startServer(const ServerLaunchOptions &launchOpts) {
     ShortcutInhibitor::setManager(registry->shortcutInhibitManager());
     registry->setFileChooserService(std::make_unique<FileChooserService>(nullptr));
     registry->setNewsService(std::make_unique<NewsService>(*registry->config()));
-    registry->setTelemetry(std::make_unique<TelemetryService>(*registry->config()));
+    registry->setTelemetry(std::make_unique<TelemetryService>());
 #if defined(Q_OS_MACOS)
     auto updateInstaller = std::unique_ptr<AbstractUpdateInstaller>(std::make_unique<MacosUpdateInstaller>());
 #elif defined(Q_OS_WIN)
@@ -658,8 +658,6 @@ int startServer(const ServerLaunchOptions &launchOpts) {
       QIcon::setThemeName(iconThemeDb.guessBestTheme());
     }
 #endif
-
-    ServiceRegistry::instance()->telemetry()->setEnabled(next.telemetry.systemInfo);
 
     if (tray) {
       if (next.tray.enabled) {

@@ -279,7 +279,7 @@ template <> struct Partial<Footer> {
 };
 
 struct TelemetryConfig {
-  bool systemInfo = true;
+  bool systemInfo = false;
 };
 
 template <> struct Partial<TelemetryConfig> {
