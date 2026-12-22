@@ -1944,6 +1944,7 @@ if (BUILD_TESTS AND UNIX AND NOT APPLE)
 		src/services/files-service/windows/everything/everything-file-indexer.cpp
 		src/services/root-item-manager/visit-tracker.cpp
 		tests/everything-file-indexer.cpp
+		tests/root-result-order.cpp
 		tests/win-file-candidates.cpp
 		tests/win-excluded-paths.cpp
 		tests/file-category-filter.cpp

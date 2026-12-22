@@ -1,4 +1,5 @@
 #include "builtins/root/root-search-model.hpp"
+#include "builtins/root/root-result-order.hpp"
 #include "config/config.hpp"
 #include "services/calculator-service/abstract-calculator-backend.hpp"
 #include "service-registry.hpp"
@@ -127,10 +128,12 @@ void RootSearchModel::setFilter(const QString &text) {
   m_calcSource->setResult({});
   m_colorSource->setResult({});
   if (!fileSearchApplicable()) {
+    m_files.clear();
+    m_filesQuery.reset();
     m_filesSource->setFiles({});
-    m_hasFileResults = false;
   }
   m_fileSearchDebounce.stop();
+  if (m_fileService->indexer()->answersInstantly()) startFileSearch();
 
   bool const directMatch = rerunSearch();
 }
@@ -187,7 +190,7 @@ bool RootSearchModel::rerunSearch() {
     m_newsSource->setItems({});
     m_favoritesSource->setItems({});
 
-    bool const awaitingFiles = fileSearchApplicable() && !m_hasFileResults;
+    bool const awaitingFiles = fileSearchApplicable() && !m_filesQuery;
     m_fallbackSource->setItems(awaitingFiles ? std::vector<std::shared_ptr<RootItem>>{}
                                              : m_manager->fallbackItems());
   }
@@ -205,24 +208,86 @@ bool RootSearchModel::rerunSearch() {
 
   m_linkSource->setLink(std::move(link));
 
-  std::vector<OwnedResult> results;
-  results.reserve(scored.size());
-  for (const auto &s : scored) {
-    results.push_back({
-        .item = s.item.get(),
-        .meta = s.meta ? *s.meta : RootItemMetadata{},
-    });
-  }
-
-  m_resultsSource->setItems(std::move(results));
+  setResults(scored);
 
   refreshColor();
   refreshCalculator();
-  scope().setLoading(fileSearchApplicable());
-  if (!text.isEmpty()) m_fileSearchDebounce.start();
+  bool const needsFiles = fileSearchApplicable() && !hasCurrentFiles();
+  scope().setLoading(needsFiles);
+  if (needsFiles && !(m_fileWatcher.isRunning() && m_fileSearchQuery == m_query))
+    m_fileSearchDebounce.start();
 
   rebuild();
   return false;
+}
+
+void RootSearchModel::setResults(const std::vector<RootItemManager::ScoredItem> &scored) {
+  bool const mergeFiles = !m_query.empty() && hasCurrentFiles();
+  QString const text = QString::fromStdString(m_query).trimmed();
+  std::vector<root_search::ItemEntry> items;
+  std::vector<root_search::FileEntry> files;
+
+  if (mergeFiles) {
+    items.reserve(scored.size());
+    files.reserve(m_files.size());
+
+    auto const startsWords = [&](const QString &s) { return matchName(s, text) >= NameMatch::WordStarts; };
+
+    for (const auto &s : scored) {
+      const auto &item = *s.item.get();
+      auto const alias = QString::fromStdString(s.meta ? s.meta->alias.value_or("") : "");
+      items.push_back(
+          {.aliased = !alias.isEmpty() && alias.startsWith(QString::fromStdString(m_query)),
+           .affinity = s.affinity,
+           .title = std::max(matchName(item.title(), text),
+                             matchName(item.unlocalizedTitle().value_or(QString()), text)),
+           .keyword = startsWords(item.subtitle()) || std::ranges::any_of(item.keywords(), startsWords)});
+    }
+
+    for (const auto &file : m_files) {
+      bool const isDirectory = file.category == vicinae::FileCategory::Directory;
+      files.push_back(
+          {.affinity = file.affinity,
+           .name = matchName(QString::fromStdWString(file.path.filename().wstring()), text, isDirectory)});
+    }
+  } else {
+    items.resize(scored.size());
+  }
+
+  std::vector<OwnedResult> results;
+  std::vector<bool> merged(m_files.size());
+
+  results.reserve(scored.size() + root_search::MAX_MERGED_FILES);
+
+  auto const order =
+      mergeFiles ? root_search::mergeResults(items, files) : std::vector<root_search::MergedEntry>{};
+
+  auto const addItem = [&](const RootItemManager::ScoredItem &s) {
+    results.push_back({.item = s.item.get(), .meta = s.meta ? *s.meta : RootItemMetadata{}});
+  };
+
+  if (mergeFiles) {
+    for (const auto &entry : order) {
+      if (!entry.isFile) {
+        addItem(scored[entry.index]);
+      } else {
+        merged[entry.index] = true;
+        results.push_back({.item = nullptr, .meta = {}, .file = m_files[entry.index]});
+      }
+    }
+  } else {
+    std::ranges::for_each(scored, addItem);
+  }
+
+  std::vector<IndexerFileResult> rest;
+  rest.reserve(m_files.size());
+
+  for (std::size_t i = 0; i < m_files.size(); ++i) {
+    if (!merged[i]) rest.push_back(m_files[i]);
+  }
+
+  m_resultsSource->setItems(std::move(results));
+  m_filesSource->setFiles(std::move(rest));
 }
 
 void RootSearchModel::refreshColor() {
@@ -247,7 +312,7 @@ void RootSearchModel::refreshCalculator() {
     return;
   }
 
-  if (m_resultsSource->count() > 0 || m_query.size() < CALCULATOR_MIN_CHARS) return;
+  if (m_resultsSource->hasRootItems() || m_query.size() < CALCULATOR_MIN_CHARS) return;
 
   if (auto res = m_calculator->backend()->compute(QString::fromStdString(m_query), {})) {
     m_calcSource->setResult(res.value());
@@ -310,16 +375,28 @@ void RootSearchModel::startFileSearch() {
   if (!fileSearchApplicable()) return;
   if (m_fileWatcher.isRunning()) { m_fileWatcher.future().cancelChain(); }
   m_fileSearchQuery = m_query;
-  m_fileWatcher.setFuture(m_fileService->queryAsync(m_query));
+  auto future = m_fileService->queryAsync(m_query);
+
+  if (m_fileService->waitBriefly(future) && !future.isCanceled()) {
+    m_files = future.result();
+    m_filesQuery = m_query;
+    return;
+  }
+
+  m_fileWatcher.setFuture(future);
 }
 
 void RootSearchModel::handleFileSearchFinished() {
   if (!m_fileWatcher.isFinished() || m_fileWatcher.isCanceled() || m_fileSearchQuery != m_query) return;
   scope().setLoading(false);
-  m_filesSource->setFiles(m_fileWatcher.result());
+  m_files = m_fileWatcher.result();
+  m_filesQuery = m_query;
   m_fileSearchQuery.clear();
-  m_hasFileResults = true;
   m_fallbackSource->setItems(m_manager->fallbackItems());
+
+  std::vector<RootItemManager::ScoredItem> scored;
+  m_manager->search(QString::fromStdString(m_query), scored);
+  setResults(scored);
 
   bool const atDefault = selectedIndex() < 0 || selectedIndex() == nextSelectableIndex(-1, 1);
 

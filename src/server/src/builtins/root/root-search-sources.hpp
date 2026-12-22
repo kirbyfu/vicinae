@@ -7,6 +7,7 @@
 #include "services/update/update-service.hpp"
 #include "utils/color.hpp"
 #include <QCoreApplication>
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <string>
@@ -34,6 +35,7 @@ enum RootSearchRole {
 struct OwnedResult {
   std::shared_ptr<RootItem> item;
   RootItemMetadata meta;
+  std::optional<IndexerFileResult> file = std::nullopt; // instead of an item
 };
 
 struct LinkItem {
@@ -224,10 +226,17 @@ public:
   std::unique_ptr<ActionPanelState> actionPanel(int i) const override;
 
   void setItems(std::vector<OwnedResult> items) { m_items = std::move(items); }
+  bool hasRootItems() const {
+    return std::ranges::any_of(m_items, [](const OwnedResult &r) { return r.item != nullptr; });
+  }
   void setQueryEmpty(bool empty) { m_queryEmpty = empty; }
   const RootItem *rootItem(int i) const override;
+  bool isDraggable(int i) const override;
+  std::unique_ptr<QMimeData> dragMimeData(int i) const override;
 
 private:
+  const IndexerFileResult *file(int i) const;
+
   RootItemManager *m_manager;
   std::vector<OwnedResult> m_items;
   bool m_queryEmpty = true;

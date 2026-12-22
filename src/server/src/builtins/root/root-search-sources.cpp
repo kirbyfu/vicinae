@@ -367,27 +367,68 @@ QString RootResultsSection::sectionName() const {
   return tr("Results (%1)").arg(m_items.size());
 }
 
+namespace file_row {
+
+QString id(const IndexerFileResult &file) { return QString::fromStdWString(file.path.wstring()); }
+QString title(const IndexerFileResult &file) {
+  return QString::fromStdWString(file.path.filename().wstring());
+}
+QString subtitle(const IndexerFileResult &file) {
+  return QString::fromStdString(compressPath(file.path.parent_path()).string());
+}
+
+std::unique_ptr<QMimeData> mimeData(const IndexerFileResult &file) {
+  auto data = std::make_unique<QMimeData>();
+  auto const path = id(file);
+  data->setUrls({QUrl::fromLocalFile(path)});
+  data->setText(path);
+  return data;
+}
+
+std::unique_ptr<ActionPanelState> actionPanel(const IndexerFileResult &file, const ApplicationContext *ctx) {
+  return FileActions::actionPanel(file.path, ctx, file.category == vicinae::FileCategory::Directory);
+}
+
+} // namespace file_row
+
+const IndexerFileResult *RootResultsSection::file(int i) const {
+  if (i < 0 || std::cmp_greater_equal(i, m_items.size()) || !m_items[i].file) return nullptr;
+  return &*m_items[i].file;
+}
+
+bool RootResultsSection::isDraggable(int i) const { return file(i) || RootItemSection::isDraggable(i); }
+
+std::unique_ptr<QMimeData> RootResultsSection::dragMimeData(int i) const {
+  if (const auto *f = file(i)) return file_row::mimeData(*f);
+  return RootItemSection::dragMimeData(i);
+}
+
 QString RootResultsSection::itemId(int i) const {
+  if (const auto *f = file(i)) return file_row::id(*f);
   if (std::cmp_greater_equal(i, m_items.size()) || !m_items[i].item) return {};
   return QString::fromStdString(m_items[i].item->uniqueId());
 }
 
 QString RootResultsSection::itemTitle(int i) const {
+  if (const auto *f = file(i)) return file_row::title(*f);
   if (std::cmp_greater_equal(i, m_items.size()) || !m_items[i].item) return {};
   return m_items[i].item->title();
 }
 
 QString RootResultsSection::itemSubtitle(int i) const {
+  if (const auto *f = file(i)) return file_row::subtitle(*f);
   if (std::cmp_greater_equal(i, m_items.size()) || !m_items[i].item) return {};
   return m_items[i].item->subtitle();
 }
 
 std::optional<ImageURL> RootResultsSection::itemIcon(int i) const {
+  if (const auto *f = file(i)) return ImageURL::fileIcon(f->path);
   if (std::cmp_greater_equal(i, m_items.size()) || !m_items[i].item) return {};
   return m_items[i].item->iconUrl();
 }
 
 QVariant RootResultsSection::customData(int i, int role) const {
+  if (file(i)) return role == IsFile ? QVariant(true) : QVariant();
   if (std::cmp_greater_equal(i, m_items.size()) || !m_items[i].item) return {};
   switch (role) {
   case Alias:
@@ -411,6 +452,7 @@ QHash<int, QVariant> RootResultsSection::customRoleDefaults() const {
 }
 
 std::unique_ptr<ActionPanelState> RootResultsSection::actionPanel(int i) const {
+  if (const auto *f = file(i)) return file_row::actionPanel(*f, scope().appContext());
   if (std::cmp_greater_equal(i, m_items.size()) || !m_items[i].item) return nullptr;
   return m_items[i].item->newActionPanel(scope().appContext(), m_items[i].meta);
 }
@@ -422,17 +464,17 @@ const RootItem *RootResultsSection::rootItem(int i) const {
 
 QString RootFilesSection::itemId(int i) const {
   if (std::cmp_greater_equal(i, m_files.size())) return {};
-  return QString::fromStdString(m_files[i].path.string());
+  return file_row::id(m_files[i]);
 }
 
 QString RootFilesSection::itemTitle(int i) const {
   if (std::cmp_greater_equal(i, m_files.size())) return {};
-  return QString::fromStdString(m_files[i].path.filename().string());
+  return file_row::title(m_files[i]);
 }
 
 QString RootFilesSection::itemSubtitle(int i) const {
   if (std::cmp_greater_equal(i, m_files.size())) return {};
-  return QString::fromStdString(compressPath(m_files[i].path.parent_path()).string());
+  return file_row::subtitle(m_files[i]);
 }
 
 std::optional<ImageURL> RootFilesSection::itemIcon(int i) const {
@@ -452,17 +494,12 @@ QHash<int, QVariant> RootFilesSection::customRoleDefaults() const {
 
 std::unique_ptr<QMimeData> RootFilesSection::dragMimeData(int i) const {
   if (!isDraggable(i)) return {};
-
-  auto data = std::make_unique<QMimeData>();
-  auto path = QString::fromStdString(m_files[i].path.string());
-  data->setUrls({QUrl::fromLocalFile(path)});
-  data->setText(path);
-  return data;
+  return file_row::mimeData(m_files[i]);
 }
 
 std::unique_ptr<ActionPanelState> RootFilesSection::actionPanel(int i) const {
   if (std::cmp_greater_equal(i, m_files.size())) return nullptr;
-  return FileActions::actionPanel(m_files[i].path, scope().appContext());
+  return file_row::actionPanel(m_files[i], scope().appContext());
 }
 
 QString RootFallbackSection::sectionName() const {

@@ -36,6 +36,8 @@ private:
   void startCalculator();
   void startFileSearch();
   void handleFileSearchFinished();
+  bool hasCurrentFiles() const { return m_filesQuery && *m_filesQuery == m_query; }
+  void setResults(const std::vector<RootItemManager::ScoredItem> &scored);
   bool fileSearchApplicable() const;
   void refreshCalculator();
   void refreshColor();
@@ -68,5 +70,6 @@ private:
   std::string m_calculatorSearchQuery;
   std::string m_fileSearchQuery;
   bool m_fileSearchEnabled = false;
-  bool m_hasFileResults = false;
+  std::vector<IndexerFileResult> m_files;
+  std::optional<std::string> m_filesQuery; // what m_files was found with
 };
