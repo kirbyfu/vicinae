@@ -126,7 +126,26 @@ Machine-specific settings go in `build-local.env.bat` (gitignored, see `build-lo
    launched as a program ("Open with %1", nothing happened). `defaultHandlerExe` now rejects `%1` and `findOpeners` puts
    a shell open first, before the editors that also handle scripts. Good upstream PR candidate.
 
-Patches 1–4 had no matching upstream PR/issue as of 2026-10-07; 5–20 weren't checked. Once upstream ships a patch's
+21. `feat(file-search): search Vicinae's own file index on Windows`
+   `src/lib/file-index` (Qt-free) keeps the names of every fixed NTFS drive in memory; `NativeFileIndexer`
+   (`windows/native/`) runs one `VolumeIndexer` per drive. Elevated it reads the MFT, otherwise it walks the folders;
+   both follow the change journal and save snapshots in `<cache>/file-index/X.fidx`. The unprivileged journal never
+   includes names (measured), so without elevation the folders of changed files are listed again. "Automatic" uses it once every drive is loaded, and Everything before that or for its
+   syntax (wildcards, paths, `@regex`); "Vicinae index" uses nothing else. Limits: one name per hard-linked file,
+   dates only from the walk or a file's creation/rename, no FAT/exFAT/ReFS or removable/network drives. Why: Everything
+   is another process, answers one query at a time and can't abandon one.
+22. `feat(search): merge files into the root search results`
+   `root-result-order.hpp` orders apps, commands and files together: alias, latest pick for that text, title matches,
+   files named exactly like the text, keyword matches, files starting with it, scattered matches (at most 5 files that
+   were never picked; the rest stay under "Files"). Instant indexers are queried on every key without the debounce,
+   and the UI waits up to 40 ms for them so results don't jump. Why: files always came after every app.
+23. `perf(file-search): keep disk and shell work off the UI thread`
+   The detail panel (type, date, text preview) loads on its own pool; action panels take the type from the extension
+   and folder/file from the indexer (`findFileOpeners`); association lookups are cached for a minute; learned picks are
+   checked against the index before the disk. Searches over 150 ms are logged ("Slow file search"). Why: each batch of
+   results opened the first file and asked the shell for its programs before it was drawn.
+
+Patches 1–4 had no matching upstream PR/issue as of 2026-10-07; 5–23 weren't checked. Once upstream ships a patch's
 change, the merge usually absorbs it; if upstream solved it differently, `git revert` the patch and remove its entry
 here.
 
