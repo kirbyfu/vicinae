@@ -130,8 +130,9 @@ Machine-specific settings go in `build-local.env.bat` (gitignored, see `build-lo
    `src/lib/file-index` (Qt-free) keeps the names of every fixed NTFS drive in memory; `NativeFileIndexer`
    (`windows/native/`) runs one `VolumeIndexer` per drive. Elevated it reads the MFT, otherwise it walks the folders;
    both follow the change journal and save snapshots in `<cache>/file-index/X.fidx`. The unprivileged journal never
-   includes names (measured), so without elevation the folders of changed files are listed again. "Automatic" uses it once every drive is loaded, and Everything before that or for its
-   syntax (wildcards, paths, `@regex`); "Vicinae index" uses nothing else. Limits: one name per hard-linked file,
+   includes names (measured), so without elevation the folders of changed files are listed again.
+   "Automatic" uses it once every drive is loaded, and Everything before that or for its syntax (wildcards, paths,
+   `@regex`); "Vicinae index" uses nothing else. Limits: one name per hard-linked file,
    dates only from the walk or a file's creation/rename, no FAT/exFAT/ReFS or removable/network drives. Why: Everything
    is another process, answers one query at a time and can't abandon one.
 22. `feat(search): merge files into the root search results`
