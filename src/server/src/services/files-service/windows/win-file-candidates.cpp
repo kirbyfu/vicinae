@@ -59,14 +59,25 @@ std::vector<IndexerFileResult> rankedWinFileResults(std::vector<WinFileCandidate
     std::string const utf8Name = name.toStdString();
     auto const m = fuzzy::scoreWeighted({{utf8Name, 1.0}}, fuzzyQuery);
     bool const accepted = m.accepted();
+    PathMatch path;
 
-    scored.emplace_back(
-        Scored{.result = IndexerFileResult{.path = std::move(candidate.path),
-                                           .category = category,
-                                           .mimeType = std::move(candidate.mimeType)},
-               .match = accepted ? matchName(name, text, candidate.isDirectory) : NameMatch::None,
-               .score = accepted ? m.score : 0,
-               .modified = accepted ? candidate.modified : 0});
+    if (!accepted) {
+      QString const folders = QString::fromStdWString(candidate.path.parent_path().wstring());
+      path = matchPath(folders, name, text, candidate.isDirectory);
+    }
+
+    bool const inFolders = path.found && path.startsWords;
+    // the better the name fits its part of the text, the better; then the shorter one
+    int const pathScore = path.found ? static_cast<int>(path.own) * 1000 - static_cast<int>(name.size()) : 0;
+
+    scored.emplace_back(Scored{.result = IndexerFileResult{.path = std::move(candidate.path),
+                                                           .category = category,
+                                                           .mimeType = std::move(candidate.mimeType)},
+                               .match = accepted    ? matchName(name, text, candidate.isDirectory)
+                                        : inFolders ? NameMatch::InFolders
+                                                    : NameMatch::None,
+                               .score = accepted ? m.score : pathScore,
+                               .modified = accepted || path.found ? candidate.modified : 0});
   }
 
   std::ranges::stable_sort(scored, std::ranges::greater{}, &Scored::rank);

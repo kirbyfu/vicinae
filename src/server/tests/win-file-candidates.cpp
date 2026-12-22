@@ -51,3 +51,17 @@ TEST_CASE("candidates without a name match keep their order at the end", "[win-f
 
   CHECK(names == std::vector<std::string>{"lord.mkv", "x.bin", "y.bin"});
 }
+
+TEST_CASE("words may be spread over the folders above", "[win-file-candidates]") {
+  // '/' so that these are paths on every platform
+  auto const names = ranked({{.path = "D:/x/async/amiscuous.txt", .modified = 9},
+                             {.path = "D:/Syncthing/Misc backup", .isDirectory = true, .modified = 8},
+                             {.path = "D:/Syncthing/x/old misc.txt", .modified = 7},
+                             {.path = "D:/Syncthing/Misc", .isDirectory = true, .modified = 1},
+                             {.path = "D:/x/sync misc.txt", .modified = 1}},
+                            "sync misc");
+
+  CHECK(names == std::vector<std::string>{"D:/x/sync misc.txt", "D:/Syncthing/Misc",
+                                          "D:/Syncthing/Misc backup", "D:/Syncthing/x/old misc.txt",
+                                          "D:/x/async/amiscuous.txt"});
+}

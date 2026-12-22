@@ -6,7 +6,8 @@
 
 // How well a name matches a search text, from worst to best. `Contains` is also what a name gets that does
 // not match at all: callers filter first.
-enum class NameMatch { None, Contains, WordStarts, Prefix, PrefixWord, Stem, Exact };
+// `InFolders` needs the names of the folders above, see matchPath.
+enum class NameMatch { None, Contains, InFolders, WordStarts, Prefix, PrefixWord, Stem, Exact };
 
 inline bool isWordStart(QStringView name, qsizetype pos) {
   if (pos == 0) { return true; }
@@ -42,4 +43,29 @@ inline NameMatch matchName(QStringView name, QStringView query, bool isDirectory
   auto const startsWord = [&](QStringView word) { return containsWordStart(name, word); };
 
   return std::ranges::all_of(words, startsWord) ? NameMatch::WordStarts : NameMatch::Contains;
+}
+
+struct PathMatch {
+  bool found = false;              // every word is in the name or in the folders above, and one in the name
+  bool startsWords = false;        // all of them at the start of a word
+  NameMatch own = NameMatch::None; // of the words that are in the name itself
+};
+
+// For texts whose words are spread over a path: "sync misc" finds D:\Syncthing\Misc.
+inline PathMatch matchPath(QStringView folders, QStringView name, QStringView query,
+                           bool isDirectory = false) {
+  PathMatch match{.found = true, .startsWords = true};
+  QStringList own;
+
+  for (QStringView const word : query.split(u' ', Qt::SkipEmptyParts)) {
+    bool const inName = name.contains(word, Qt::CaseInsensitive);
+    if (inName) { own.append(word.toString()); }
+    if (!inName && !folders.contains(word, Qt::CaseInsensitive)) { return {}; }
+    match.startsWords &= containsWordStart(name, word) || containsWordStart(folders, word);
+  }
+
+  if (own.isEmpty()) { return {}; }
+
+  match.own = matchName(name, own.join(u' '), isDirectory);
+  return match;
 }

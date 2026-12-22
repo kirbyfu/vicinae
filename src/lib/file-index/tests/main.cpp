@@ -93,6 +93,13 @@ void testSemantics() {
   CHECK(!ask({.text = "   "}).empty());
   CHECK(ask({.text = "users"}).size() == 1);
   CHECK(ask({.text = "porject"}).empty());
+  CHECK(ask({.text = "videos lord"}).empty());
+  CHECK((ask({.text = "lord users", .matchFolders = true}) ==
+         Paths{"C:\\Users\\Videos\\lord of nothing.txt", "C:\\Users\\Videos\\Lord of Mysteries - 1.mkv",
+               "C:\\Users\\Videos\\Warlord offline.mkv"}));
+  CHECK((ask({.text = "vid use", .matchFolders = true}) == Paths{"C:\\Users\\Videos"})); // not what is inside
+  CHECK((ask({.text = "use lord", .excludedExtensions = {"mkv"}, .matchFolders = true}) ==
+         Paths{"C:\\Users\\Videos\\lord of nothing.txt"}));
   CHECK((ask({.text = "porject", .typoTolerant = true}) == Paths{"C:\\project.txt"}));
 
   // A directory move changes descendants' paths; an unknown parent showing up reveals its children.
@@ -137,11 +144,12 @@ void testExclusions() {
 }
 
 void compare(const QueryResult &got, const QueryResult &want, const char *how, const Query &query) {
-  const bool same = got.totalMatches == want.totalMatches &&
-                    std::ranges::equal(got.hits, want.hits, [](const Hit &a, const Hit &b) {
-                      return a.path == b.path && a.frn == b.frn && a.tier == b.tier && a.mtime == b.mtime &&
-                             a.isDirectory == b.isDirectory;
-                    });
+  const bool same =
+      (query.matchFolders ? got.totalMatches <= want.totalMatches : got.totalMatches == want.totalMatches) &&
+      std::ranges::equal(got.hits, want.hits, [](const Hit &a, const Hit &b) {
+        return a.path == b.path && a.frn == b.frn && a.tier == b.tier && a.mtime == b.mtime &&
+               a.isDirectory == b.isDirectory;
+      });
   if (same) return;
   std::printf("MISMATCH (%s) for '%s' foldersOnly=%d typo=%d: %llu matches, expected %llu\n", how,
               query.text.c_str(), query.foldersOnly, query.typoTolerant,
@@ -269,6 +277,9 @@ void testDifferential(std::uint64_t seed, int rounds) {
       compare(index->search(query, pool), want, "fresh", query);
       compare(index->search(query, pool, &session), want, "incremental", query);
       if (end == text.size()) {
+        query.matchFolders = true;
+        compare(index->search(query, pool), reference.search(query), "folders", query);
+        query.matchFolders = false;
         query.typoTolerant = true;
         if (query.text.size() > 2) std::swap(query.text[1], query.text[2]);
         if (std::ranges::all_of(query.text, [](char c) { return static_cast<unsigned char>(c) < 0x80; })) {
@@ -306,6 +317,8 @@ void testLarge() {
         const auto want = reference.search(query);
         compare(index.search(query, pool), want, "large fresh", query);
         compare(index.search(query, pool, &session), want, "large incremental", query);
+        const Query inFolders{.text = text, .foldersOnly = folders, .matchFolders = true};
+        compare(index.search(inFolders, pool), reference.search(inFolders), "large folders", inFolders);
       }
     }
     const Query typo{.text = "porject", .typoTolerant = true};

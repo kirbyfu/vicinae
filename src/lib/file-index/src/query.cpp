@@ -164,6 +164,9 @@ struct Candidate {
   auto operator<=>(const Candidate &) const = default;
 };
 
+/// More words than this only match names; longer texts are pasted names anyway.
+constexpr std::size_t MAX_FOLDER_WORDS = 15;
+
 /// Per-worker top K plus a threshold shared by all workers.
 struct Collector {
   std::vector<Candidate> heap;
@@ -203,6 +206,38 @@ constexpr ByteClass classify(unsigned char c) {
   return ByteClass::Separator;
 }
 
+template <typename Chunk>
+bool passes(const QueryPlan &plan, const Chunk &chunk, std::uint32_t i, bool isDirectory) {
+  if (plan.foldersOnly && !isDirectory) return false;
+  if (plan.filesOnly && isDirectory) return false;
+  if (plan.extensions.empty() && plan.excludedExtensions.empty()) return true;
+  if (isDirectory) return plan.extensions.empty();
+  const auto name = chunk.foldedName(i);
+  const auto has = [&](const auto &e) { return name.ends_with(e); };
+  if (std::ranges::any_of(plan.excludedExtensions, has)) return false;
+  return plan.extensions.empty() || std::ranges::any_of(plan.extensions, has);
+}
+
+/// Whether the word occurs at the start of a word of the name in [begin, end).
+template <typename Chunk>
+bool startsWordIn(const Chunk &chunk, const Needle &word, std::size_t begin, std::size_t end) {
+  const char *data = chunk.folded.data();
+  const auto blobEnd = chunk.folded.size();
+  const auto atBoundary = [&](std::size_t at) {
+    if (at == begin) return true;
+    const auto before = classify(static_cast<unsigned char>(data[at - 1]));
+    const auto here = classify(static_cast<unsigned char>(data[at]));
+    if (before == ByteClass::Separator) return true;
+    if (before != here) return here != ByteClass::Separator;
+    return chunk.isUpper(at) && !chunk.isUpper(at - 1);
+  };
+  for (auto at = findIn(data, begin, end, blobEnd, word); at != NPOS;
+       at = findIn(data, at + 1, end, blobEnd, word)) {
+    if (atBoundary(at)) return true;
+  }
+  return false;
+}
+
 } // namespace
 
 void Index::searchChunk(const QueryPlan &plan, std::uint32_t index, const SearchSession::MatchSet *previous,
@@ -220,31 +255,10 @@ void Index::searchChunk(const QueryPlan &plan, std::uint32_t index, const Search
   collector.refreshThreshold();
 
   const auto passesFilters = [&](std::uint32_t i) {
-    if (test(chunk.dead, i)) return false;
-    if (plan.foldersOnly && !test(chunk.directory, i)) return false;
-    if (plan.filesOnly && test(chunk.directory, i)) return false;
-    if (plan.extensions.empty() && plan.excludedExtensions.empty()) return true;
-    if (test(chunk.directory, i)) return plan.extensions.empty();
-    const auto name = chunk.foldedName(i);
-    const auto has = [&](const auto &e) { return name.ends_with(e); };
-    if (std::ranges::any_of(plan.excludedExtensions, has)) return false;
-    return plan.extensions.empty() || std::ranges::any_of(plan.extensions, has);
-  };
-
-  const auto atBoundary = [&](std::size_t begin, std::size_t at) {
-    if (at == begin) return true;
-    const auto before = classify(static_cast<unsigned char>(data[at - 1]));
-    const auto here = classify(static_cast<unsigned char>(data[at]));
-    if (before == ByteClass::Separator) return true;
-    if (before != here) return here != ByteClass::Separator;
-    return chunk.isUpper(at) && !chunk.isUpper(at - 1);
+    return !test(chunk.dead, i) && passes(plan, chunk, i, test(chunk.directory, i));
   };
   const auto hasBoundaryMatch = [&](const Needle &word, std::size_t begin, std::size_t end) {
-    for (auto at = findIn(data, begin, end, blobEnd, word); at != NPOS;
-         at = findIn(data, at + 1, end, blobEnd, word)) {
-      if (atBoundary(begin, at)) return true;
-    }
-    return false;
+    return startsWordIn(chunk, word, begin, end);
   };
 
   const auto rank = [&](std::uint32_t i) {
@@ -404,6 +418,116 @@ void Index::searchChunkTypo(const QueryPlan &plan, std::uint32_t index, Collecto
   }
 }
 
+/// Adds what only matches with the help of the folder names above it. Matches by name alone are left to
+/// searchChunk.
+void Index::searchFolders(const QueryPlan &plan, ThreadPool &pool, std::span<Collector> collectors,
+                          std::stop_token stop) const {
+  // Per directory: which words are in its name, and once KNOWN also in the names above it. The high half says
+  // which of them are at the start of a word.
+  constexpr std::uint32_t KNOWN = 1U << 15;
+  constexpr unsigned AT_START = 16;
+  const auto &words = plan.words;
+  const auto wordCount = static_cast<std::uint32_t>(words.size());
+  const std::uint32_t all = (1U << wordCount) - 1;
+  const auto relaxed = std::memory_order_relaxed;
+
+  std::vector<std::uint32_t> folders(m_directories.size());
+  std::vector<Bitmap> hits(m_chunks.size() * wordCount);
+  const auto searched = [&](std::size_t i) {
+    return m_chunks[i] != nullptr && !m_chunks[i]->skip && !stop.stop_requested();
+  };
+
+  pool.forEach(m_chunks.size(), [&](std::size_t, std::size_t index) {
+    if (!searched(index)) return;
+    const auto &chunk = *m_chunks[index];
+    const auto *offsets = chunk.offsets.data();
+    const auto count = chunk.count();
+    for (std::uint32_t w = 0; w < wordCount; ++w) {
+      auto &bits = hits[index * wordCount + w];
+      std::uint32_t i = 0;
+      scanAll(chunk.folded.data(), 0, chunk.folded.size(), words[w], [&](std::size_t at) -> std::size_t {
+        while (i + 1 < count && offsets[i + 1] <= at) {
+          ++i;
+        }
+        assign(bits, i, true);
+        return offsets[i + 1];
+      });
+      for (std::size_t part = 0; part < CHUNK_WORDS; ++part) {
+        for (auto left = bits[part] & chunk.directory[part] & ~chunk.dead[part]; left != 0;
+             left &= left - 1) {
+          const auto at =
+              static_cast<std::uint32_t>(part * 64 + static_cast<unsigned>(std::countr_zero(left)));
+          const auto dir = m_table.get(recordNumber(chunk.frns[at])) & ~RecordTable::DIRECTORY_FLAG;
+          const bool starts = startsWordIn(chunk, words[w], chunk.nameBegin(at), chunk.nameEnd(at));
+          folders[dir] |= (1U << w) | (starts ? 1U << (w + AT_START) : 0U);
+        }
+      }
+    }
+  });
+
+  // Workers may resolve the same folder at once; they all arrive at the same value.
+  const auto resolve = [&](std::uint32_t dir, std::vector<std::uint32_t> &chain) {
+    chain.clear();
+    std::uint32_t mask = KNOWN;
+    for (; dir != ROOT_DIR; dir = parentOf(dir)) {
+      const auto seen = std::atomic_ref(folders[dir]).load(relaxed);
+      if ((seen & KNOWN) != 0) {
+        mask = seen;
+        break;
+      }
+      chain.push_back(dir);
+    }
+    for (const auto part : chain | std::views::reverse) {
+      mask |= std::atomic_ref(folders[part]).load(relaxed);
+      std::atomic_ref(folders[part]).store(mask, relaxed);
+    }
+    return mask;
+  };
+
+  pool.forEach(m_chunks.size(), [&](std::size_t worker, std::size_t index) {
+    if (!searched(index)) return;
+    const auto &chunk = *m_chunks[index];
+    const auto *bits = &hits[index * wordCount];
+    auto &collector = collectors[worker];
+    std::vector<std::uint32_t> chain;
+    collector.refreshThreshold();
+
+    for (std::size_t part = 0; part < CHUNK_WORDS; ++part) {
+      std::uint64_t any = 0;
+      std::uint64_t every = ~std::uint64_t{0};
+      for (std::uint32_t w = 0; w < wordCount; ++w) {
+        any |= bits[w][part];
+        every &= bits[w][part];
+      }
+      for (auto left = any & ~every & ~chunk.dead[part]; left != 0; left &= left - 1) {
+        const auto i = static_cast<std::uint32_t>(part * 64 + static_cast<unsigned>(std::countr_zero(left)));
+        std::uint32_t own = 0;
+        for (std::uint32_t w = 0; w < wordCount; ++w) {
+          own |= static_cast<std::uint32_t>(test(bits[w], i)) << w;
+        }
+        if (!visible(chunk, i)) continue; // also: the folders above a detached item are not all known
+        const auto begin = chunk.nameBegin(i);
+        const auto end = chunk.nameEnd(i);
+        const auto mtime = chunk.mtimes.empty() ? 0U : chunk.mtimes[i];
+        if (rankKey(Tier::FolderWords, end - begin, mtime) > collector.threshold) continue;
+        const auto above = resolve(chunk.parents[i], chain);
+        if (((own | above) & all) != all) continue;
+        if (!passes(plan, chunk, i, test(chunk.directory, i))) continue;
+        ++collector.matches;
+
+        bool starts = true;
+        for (std::uint32_t w = 0; w < wordCount && starts; ++w) {
+          starts = ((above >> (w + AT_START)) & 1) != 0 ||
+                   (((own >> w) & 1) != 0 && startsWordIn(chunk, words[w], begin, end));
+        }
+        const auto key = rankKey(starts ? Tier::FolderWords : Tier::FolderSubstring, end - begin, mtime);
+        if (key > collector.threshold) continue;
+        collector.offer({key, chunk.frns[i], (static_cast<std::uint32_t>(index) << CHUNK_BITS) | i});
+      }
+    }
+  });
+}
+
 std::string Index::buildPath(std::uint32_t slot) const {
   std::vector<std::uint32_t> chain{slot};
   for (auto dir = chunkOf(slot).parents[indexOf(slot)]; dir != ROOT_DIR; dir = parentOf(dir)) {
@@ -482,6 +606,15 @@ QueryResult Index::search(const Query &query, ThreadPool &pool, SearchSession *s
   if (cancelled) {
     result.cancelled = true;
     return result;
+  }
+
+  if (query.matchFolders && !typo && plan.words.size() > 1 && plan.words.size() <= MAX_FOLDER_WORDS) {
+    // Short texts tend to have enough better matches by name.
+    if (threshold > rankKey(Tier::FolderWords, 0, NEWEST)) searchFolders(plan, pool, collectors, stop);
+    if (stop.stop_requested()) {
+      result.cancelled = true;
+      return result;
+    }
   }
 
   std::vector<Candidate> best;

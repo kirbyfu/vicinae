@@ -115,18 +115,26 @@ public:
       const bool exact =
           std::ranges::all_of(words, [&](const auto &w) { return name.find(w) != std::string::npos; });
       if (!exact) {
-        if (!query.typoTolerant) continue;
-        const bool close = std::ranges::all_of(words, [&](const auto &w) {
-          if (name.find(w) != std::string::npos) return true;
-          const bool ascii =
-              std::ranges::all_of(w, [](char c) { return static_cast<unsigned char>(c) < 0x80; });
-          return w.size() >= 4 && ascii && withinOneEdit(w, name);
-        });
+        if (query.matchFolders) {
+          if (std::ranges::none_of(words, [&](const auto &w) { return name.contains(w); })) continue;
+          if (!visiblePath(frn)) continue; // the ancestors may form a loop
+          if (!std::ranges::all_of(words, [&](const auto &w) { return inPath(frn, w, false); })) continue;
+        } else if (!query.typoTolerant) {
+          continue;
+        }
+        const bool close = query.matchFolders || std::ranges::all_of(words, [&](const auto &w) {
+                             if (name.find(w) != std::string::npos) return true;
+                             const bool ascii = std::ranges::all_of(
+                                 w, [](char c) { return static_cast<unsigned char>(c) < 0x80; });
+                             return w.size() >= 4 && ascii && withinOneEdit(w, name);
+                           });
         if (!close) continue;
       }
       const auto path = visiblePath(frn);
       if (!path) continue;
-      const auto tier = exact ? tierOf(item, name, words, phrase, query.typoTolerant) : Tier::Typo;
+      const auto tier = !exact && query.matchFolders ? folderTier(frn, words)
+                        : exact                      ? tierOf(item, name, words, phrase, query.typoTolerant)
+                                                     : Tier::Typo;
       found.push_back({{static_cast<int>(tier), words.empty() ? 0 : name.size(), ~item.mtime, frn},
                        {*path, frn, item.mtime, tier, item.isDirectory}});
     }
@@ -141,6 +149,27 @@ public:
   const std::unordered_map<std::uint64_t, Item> &items() const { return m_items; }
 
 private:
+  bool inPath(std::uint64_t frn, const std::string &word, bool atStart) const {
+    for (; frn != 5; frn = m_items.at(frn).parent) {
+      if (!m_items.contains(frn)) return false;
+      const auto &item = m_items.at(frn);
+      const auto name = foldText(item.name);
+      for (auto at = name.find(word); at != std::string::npos; at = name.find(word, at + 1)) {
+        if (!atStart || boundaryAt(item.name, name, at)) return true;
+      }
+    }
+    return false;
+  }
+
+  Tier folderTier(std::uint64_t frn, const std::vector<std::string> &words) const {
+    const bool starts = std::ranges::all_of(words, [&](const auto &word) {
+      const bool implied = std::ranges::any_of(
+          words, [&](const auto &o) { return o.size() > word.size() && o.find(word) != std::string::npos; });
+      return implied || inPath(frn, word, true);
+    });
+    return starts ? Tier::FolderWords : Tier::FolderSubstring;
+  }
+
   static Tier tierOf(const Item &item, const std::string &name, const std::vector<std::string> &words,
                      const std::string &phrase, bool keepAll) {
     if (words.empty()) return Tier::Substring;

@@ -27,7 +27,7 @@ fidx::ExclusionRules exclusionRules(const WinExcludedPaths &excluded) {
 fidx::Query buildQuery(const std::string &text, const IndexerQueryParams &params) {
   using vicinae::FileCategory;
 
-  fidx::Query query{.text = text, .limit = CANDIDATES_PER_DRIVE};
+  fidx::Query query{.text = text, .limit = CANDIDATES_PER_DRIVE, .matchFolders = true};
 
   if (!params.category) { return query; }
 

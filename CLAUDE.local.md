@@ -149,7 +149,13 @@ Machine-specific settings go in `build-local.env.bat` (gitignored, see `build-lo
    menu changes) run on a worker (`AbstractAppDatabase::rescan`); they froze the launcher for about 2 s. Why: each batch of
    results opened the first file and asked the shell for its programs before it was drawn.
 
-Patches 1–4 had no matching upstream PR/issue as of 2026-10-07; 5–23 weren't checked. Once upstream ships a patch's
+24. `feat(file-search): match words against the folders above`
+   "sync misc" finds `Syncthing\Misc`. With two words or more, each may match the item's name or any folder above it
+   (not the drive letter), in any order, and at least one has to match the name itself, so a folder's contents don't all
+   show up. `Index::searchFolders` runs after the name search and only if that left room (`Tier::FolderWords`, below
+   word matches in the name); `matchPath` ranks them. Own index only, not Everything. About 15-25 ms for 6.9M entries.
+
+Patches 1–4 had no matching upstream PR/issue as of 2026-10-07; 5–24 weren't checked. Once upstream ships a patch's
 change, the merge usually absorbs it; if upstream solved it differently, `git revert` the patch and remove its entry
 here.
 

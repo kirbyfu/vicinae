@@ -56,10 +56,23 @@ struct Query {
   std::vector<std::string> extensions{};         // without the dot; any of them
   std::vector<std::string> excludedExtensions{}; // without the dot; none of them
   std::uint32_t limit = 250;
+  /// Words may also match the names of the folders above, as long as one matches the item's own name.
+  /// `totalMatches` then leaves out those that rank too low to be returned.
+  bool matchFolders = false;
   bool typoTolerant = false; // edit distance 1 (including swaps) for ASCII words of 4+ bytes
 };
 
-enum class Tier : std::uint8_t { ExactName, ExactStem, Prefix, WordBoundary, Substring, Typo };
+/// FolderWords and FolderSubstring are matches that needed the folders above, at word starts or anywhere.
+enum class Tier : std::uint8_t {
+  ExactName,
+  ExactStem,
+  Prefix,
+  WordBoundary,
+  FolderWords,
+  Substring,
+  FolderSubstring,
+  Typo
+};
 
 struct Hit {
   std::string path;
@@ -264,6 +277,8 @@ private:
   void searchChunk(const QueryPlan &plan, std::uint32_t index, const SearchSession::MatchSet *previous,
                    SearchSession::MatchSet *out, struct Collector &collector) const;
   void searchChunkTypo(const QueryPlan &plan, std::uint32_t index, struct Collector &collector) const;
+  void searchFolders(const QueryPlan &plan, ThreadPool &pool, std::span<struct Collector> collectors,
+                     std::stop_token stop) const;
   std::string buildPath(std::uint32_t slot) const;
 
   IndexOptions m_options;
