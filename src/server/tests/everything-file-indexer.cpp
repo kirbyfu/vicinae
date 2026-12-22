@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -21,8 +22,12 @@ using Results = std::vector<IndexerFileResult>;
 // Records the queries that reach Everything and holds each one until the test lets it through.
 class Gate {
 public:
-  void enter(const std::wstring &text) {
+  void enter(const EverythingSearch &search) {
     std::unique_lock lock(m_mutex);
+    searches.emplace_back(search);
+    auto const &text = search.text;
+    // the queueing tests count one query per typed text
+    if (text.contains(L"startwith:")) { return; }
     m_seen.emplace_back(text);
     m_changed.notify_all();
     m_changed.wait(lock, [this] { return m_open; });
@@ -44,6 +49,8 @@ public:
     return m_seen;
   }
 
+  std::vector<EverythingSearch> searches;
+  std::function<std::vector<WinFileCandidate>(const EverythingSearch &)> answer;
   int connections = 0;
   bool fail = false;
 
@@ -61,8 +68,10 @@ public:
   bool isConnected() override { return true; }
 
   std::optional<std::vector<WinFileCandidate>> search(const EverythingSearch &search) override {
-    m_gate.enter(search.text);
+    m_gate.enter(search);
     if (m_gate.fail) { return std::nullopt; }
+    if (m_gate.answer) { return m_gate.answer(search); }
+    if (search.text.contains(L"startwith:")) { return std::vector<WinFileCandidate>{}; }
     return std::vector<WinFileCandidate>{{.path = search.text + L".txt"}};
   }
 
@@ -159,4 +168,53 @@ TEST_CASE("a failed query reconnects on the next one", "[everything]") {
   gate.fail = false;
   CHECK(chained(indexer, "ab").result().size() == 1);
   CHECK(gate.connections == 2);
+}
+
+TEST_CASE("names starting with the text have their own query", "[everything]") {
+  Gate gate;
+  EverythingFileIndexer indexer{fakeClients(gate)};
+  gate.open();
+
+  SECTION("plain text") {
+    gate.answer = [](const EverythingSearch &search) {
+      // the best name is outside the general query's window
+      if (search.text == L"startwith:\"downloads\"") {
+        return std::vector<WinFileCandidate>{{.path = "downloads", .isDirectory = true},
+                                             {.path = "downloads.txt"}};
+      }
+      return std::vector<WinFileCandidate>{{.path = "a downloads.txt"}, {.path = "downloads.txt"}};
+    };
+
+    auto const results = chained(indexer, " downloads ").result();
+
+    REQUIRE(gate.searches.size() == 2);
+    CHECK(gate.searches[0].sort == EverythingSort::Name);
+    CHECK(gate.searches[1].text == L"downloads");
+    CHECK(gate.searches[1].sort == EverythingSort::Name);
+    REQUIRE(results.size() == 3);
+    CHECK(results[0].path == "downloads");
+    CHECK(results[1].path == "downloads.txt");
+    CHECK(results[2].path == "a downloads.txt");
+  }
+
+  SECTION("search syntax keeps a single query for the most recent matches") {
+    chained(indexer, "ext:mkv lord").waitForFinished();
+    REQUIRE(gate.searches.size() == 1);
+    CHECK(gate.searches[0].text == L"ext:mkv lord");
+    CHECK(gate.searches[0].sort == EverythingSort::DateModified);
+  }
+
+  SECTION("so does a regex") {
+    chained(indexer, "@^lord").waitForFinished();
+    REQUIRE(gate.searches.size() == 1);
+    CHECK(gate.searches[0].regex);
+    CHECK(gate.searches[0].sort == EverythingSort::DateModified);
+  }
+
+  SECTION("the category applies to both") {
+    indexer.queryAsync("lord", {.category = vicinae::FileCategory::Directory}).waitForFinished();
+    REQUIRE(gate.searches.size() == 2);
+    CHECK(gate.searches[0].text == L"folder: startwith:\"lord\"");
+    CHECK(gate.searches[1].text == L"folder: lord");
+  }
 }

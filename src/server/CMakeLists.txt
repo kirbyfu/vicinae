@@ -1937,6 +1937,7 @@ if (BUILD_TESTS AND UNIX AND NOT APPLE)
 		src/services/files-service/windows/win-file-candidates.cpp
 		src/services/files-service/windows/everything/everything-file-indexer.cpp
 		tests/everything-file-indexer.cpp
+		tests/win-file-candidates.cpp
 		tests/file-category-filter.cpp
 		tests/win-terminal-launch.cpp
 		tests/pactl-audio-control.cpp

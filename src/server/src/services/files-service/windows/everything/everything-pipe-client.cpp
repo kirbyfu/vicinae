@@ -40,11 +40,21 @@ std::optional<std::vector<WinFileCandidate>> EverythingPipeClient::search(const 
 
   Everything3_SetSearchTextW(state.get(), search.text.c_str());
   Everything3_SetSearchRegex(state.get(), search.regex ? TRUE : FALSE);
-  Everything3_AddSearchSort(state.get(), EVERYTHING3_PROPERTY_ID_DATE_MODIFIED, FALSE);
+  bool const byName = search.sort == EverythingSort::Name;
+  EVERYTHING3_DWORD const sortProperty =
+      byName ? EVERYTHING3_PROPERTY_ID_NAME : EVERYTHING3_PROPERTY_ID_DATE_MODIFIED;
+
+  Everything3_AddSearchSort(state.get(), sortProperty, byName ? TRUE : FALSE);
   Everything3_SetSearchSortMix(state.get(), TRUE);
   Everything3_SetSearchViewportOffset(state.get(), 0);
   Everything3_SetSearchViewportCount(state.get(), static_cast<EVERYTHING3_SIZE_T>(search.maxResults));
   Everything3_AddSearchPropertyRequest(state.get(), EVERYTHING3_PROPERTY_ID_PATH_AND_NAME);
+
+  // Everything reads properties it doesn't index from the disk, one file at a time
+  bool const withDate =
+      Everything3_IsPropertyIndexed(m_client, EVERYTHING3_PROPERTY_ID_DATE_MODIFIED) != FALSE;
+
+  if (withDate) { Everything3_AddSearchPropertyRequest(state.get(), EVERYTHING3_PROPERTY_ID_DATE_MODIFIED); }
 
   std::unique_ptr<EVERYTHING3_RESULT_LIST, ResultListDeleter> results{
       Everything3_Search(m_client, state.get())};
@@ -55,7 +65,7 @@ std::optional<std::vector<WinFileCandidate>> EverythingPipeClient::search(const 
   }
 
   if (Everything3_GetResultListSortCount(results.get()) == 0 ||
-      Everything3_GetResultListSortPropertyId(results.get(), 0) != EVERYTHING3_PROPERTY_ID_DATE_MODIFIED) {
+      Everything3_GetResultListSortPropertyId(results.get(), 0) != sortProperty) {
     qWarning() << "EverythingPipeClient: Everything did not apply the requested sort";
   }
 
@@ -72,9 +82,15 @@ std::optional<std::vector<WinFileCandidate>> EverythingPipeClient::search(const 
 
     if (length == 0 || length >= buffer.size()) { continue; }
 
+    EVERYTHING3_UINT64 const modified =
+        withDate
+            ? Everything3_GetResultPropertyUINT64(results.get(), i, EVERYTHING3_PROPERTY_ID_DATE_MODIFIED)
+            : 0;
+
     candidates.emplace_back(
         WinFileCandidate{.path = std::string_view{buffer.data(), length},
-                         .isDirectory = Everything3_IsFolderResult(results.get(), i) != FALSE});
+                         .isDirectory = Everything3_IsFolderResult(results.get(), i) != FALSE,
+                         .modified = modified == EVERYTHING3_UINT64_MAX ? 0 : modified});
   }
 
   return candidates;

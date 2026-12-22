@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <span>
 #include <qlogging.h>
 #include "everything-window-client.hpp"
@@ -13,11 +14,35 @@ constexpr const wchar_t *REPLY_WINDOW_CLASS = L"VicinaeEverythingReply";
 constexpr DWORD COPYDATA_QUERY2W = 18;
 constexpr DWORD REPLY_COPYDATA_ID = 0x56494349;
 constexpr DWORD REQUEST_FULL_PATH_AND_NAME = 0x00000004;
+constexpr DWORD REQUEST_DATE_MODIFIED = 0x00000040;
 constexpr DWORD SEARCH_REGEX = 0x00000008;
+constexpr DWORD SORT_NAME_ASCENDING = 1;
 constexpr DWORD SORT_DATE_MODIFIED_DESCENDING = 14;
 constexpr DWORD ITEM_FOLDER = 0x00000001;
+constexpr std::uint64_t UNKNOWN_DATE = std::numeric_limits<std::uint64_t>::max();
 constexpr DWORD REPLY_TIMEOUT_MS = 5000;
 constexpr UINT SEND_TIMEOUT_MS = 5000;
+constexpr WPARAM IPC_IS_FILE_INFO_INDEXED = 411;
+constexpr LPARAM FILE_INFO_DATE_MODIFIED = 4;
+constexpr UINT INFO_TIMEOUT_MS = 500;
+
+DWORD sortType(EverythingSort sort) {
+  switch (sort) {
+  case EverythingSort::Name:
+    return SORT_NAME_ASCENDING;
+  case EverythingSort::DateModified:
+    break;
+  }
+  return SORT_DATE_MODIFIED_DESCENDING;
+}
+
+// Everything reads properties it doesn't index from the disk, one file at a time.
+bool isDateModifiedIndexed(HWND everything) {
+  DWORD_PTR indexed = 0;
+  return SendMessageTimeoutW(everything, WM_USER, IPC_IS_FILE_INFO_INDEXED, FILE_INFO_DATE_MODIFIED,
+                             SMTO_NORMAL | SMTO_ABORTIFHUNG, INFO_TIMEOUT_MS, &indexed) != 0 &&
+         indexed != 0;
+}
 
 #pragma pack(push, 1)
 struct Query2Header {
@@ -110,13 +135,13 @@ template <typename T> std::optional<T> readAt(std::span<const std::byte> data, s
   return value;
 }
 
-std::vector<WinFileCandidate> parseList(std::span<const std::byte> data) {
+std::vector<WinFileCandidate> parseList(std::span<const std::byte> data, DWORD expectedSort) {
   std::vector<WinFileCandidate> candidates;
   auto header = readAt<List2Header>(data, 0);
 
   if (!header) { return candidates; }
 
-  if (header->sortType != SORT_DATE_MODIFIED_DESCENDING) {
+  if (header->sortType != expectedSort) {
     qWarning() << "EverythingWindowClient: Everything did not apply the requested sort";
   }
 
@@ -139,8 +164,16 @@ std::vector<WinFileCandidate> parseList(std::span<const std::byte> data) {
     std::wstring path(*length, L'\0');
     std::memcpy(path.data(), data.data() + textOffset, textBytes);
 
-    candidates.emplace_back(
-        WinFileCandidate{.path = std::move(path), .isDirectory = (item->flags & ITEM_FOLDER) != 0});
+    // fields follow each other in the order of their request flags; the text ends with a null
+    std::uint64_t modified = 0;
+
+    if (header->requestFlags & REQUEST_DATE_MODIFIED) {
+      modified = readAt<std::uint64_t>(data, textOffset + textBytes + sizeof(wchar_t)).value_or(0);
+      if (modified == UNKNOWN_DATE) { modified = 0; }
+    }
+
+    candidates.emplace_back(WinFileCandidate{
+        .path = std::move(path), .isDirectory = (item->flags & ITEM_FOLDER) != 0, .modified = modified});
   }
 
   return candidates;
@@ -179,13 +212,15 @@ std::optional<std::vector<WinFileCandidate>> EverythingWindowClient::search(cons
 
   size_t const textBytes = (search.text.size() + 1) * sizeof(wchar_t);
   std::vector<std::byte> query(sizeof(Query2Header) + textBytes);
+  DWORD const requestFlags =
+      REQUEST_FULL_PATH_AND_NAME | (isDateModifiedIndexed(everything) ? REQUEST_DATE_MODIFIED : 0);
   Query2Header const header{.replyHwnd = static_cast<DWORD>(reinterpret_cast<std::uintptr_t>(reply)),
                             .replyCopydataMessage = REPLY_COPYDATA_ID,
                             .searchFlags = search.regex ? SEARCH_REGEX : 0,
                             .offset = 0,
                             .maxResults = static_cast<DWORD>(search.maxResults),
-                            .requestFlags = REQUEST_FULL_PATH_AND_NAME,
-                            .sortType = SORT_DATE_MODIFIED_DESCENDING};
+                            .requestFlags = requestFlags,
+                            .sortType = sortType(search.sort)};
 
   std::memcpy(query.data(), &header, sizeof(header));
   std::memcpy(query.data() + sizeof(header), search.text.c_str(), textBytes);
@@ -222,5 +257,5 @@ std::optional<std::vector<WinFileCandidate>> EverythingWindowClient::search(cons
     return std::nullopt;
   }
 
-  return parseList(state.data);
+  return parseList(state.data, sortType(search.sort));
 }

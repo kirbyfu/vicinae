@@ -5,10 +5,13 @@
 #include <vector>
 #include "services/files-service/windows/win-file-candidates.hpp"
 
+enum class EverythingSort { DateModified, Name };
+
 struct EverythingSearch {
   std::wstring text;
   bool regex = false;
   int maxResults = 0;
+  EverythingSort sort = EverythingSort::DateModified;
 };
 
 class EverythingClient {
