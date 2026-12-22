@@ -403,8 +403,17 @@ QString friendlyAppName(const std::wstring &assoc) {
   return name ? QString::fromStdWString(*name) : QString();
 }
 
+// Programs and scripts (.exe, .bat, .cmd...) are their own handler: their open command is `"%1" %*`.
+constexpr std::wstring_view SELF_HANDLER = L"%1";
+
+bool runsItself(const std::wstring &assoc) {
+  return assocQueryString(ASSOCSTR_EXECUTABLE, assoc) == SELF_HANDLER;
+}
+
 std::optional<fs::path> defaultHandlerExe(const std::wstring &assoc) {
-  return assocQueryString(ASSOCSTR_EXECUTABLE, assoc);
+  const auto exe = assocQueryString(ASSOCSTR_EXECUTABLE, assoc);
+  if (!exe || *exe == SELF_HANDLER) return std::nullopt;
+  return *exe;
 }
 
 // A scheme is registered when HKCR\<scheme> carries a "URL Protocol" value, UWP handlers included.
@@ -1026,7 +1035,10 @@ WindowsAppDatabase::AppPtr WindowsAppDatabase::appForExecutable(const fs::path &
 WindowsAppDatabase::AppPtr WindowsAppDatabase::makeShellOpenApp(const QString &target) const {
   const auto assoc = classifyTarget(target);
   const QString assocValue = assoc ? QString::fromStdWString(assoc->value) : QString();
-  const QString friendly = assoc ? friendlyAppName(assoc->value) : QString();
+  const bool selfHandled = assoc && runsItself(assoc->value);
+  const QString friendly = selfHandled ? QStringLiteral("Windows")
+                           : assoc     ? friendlyAppName(assoc->value)
+                                       : QString();
 
   WindowsApplication::Data data;
   data.id = QStringLiteral("shell-open:") + assocValue;
@@ -1047,6 +1059,8 @@ std::vector<WindowsAppDatabase::AppPtr> WindowsAppDatabase::findOpeners(const Ta
     const QString ext = QString::fromStdWString(assoc->value);
     if (auto exe = defaultHandlerExe(assoc->value)) {
       result.emplace_back(resolveExecutable(*exe, friendlyAppName(assoc->value), ext));
+    } else if (runsItself(assoc->value)) {
+      result.emplace_back(makeShellOpenApp(target)); // before the editors that also handle scripts
     }
     for (auto &[exe, display] : enumExtensionHandlers(assoc->value, ASSOC_FILTER_RECOMMENDED)) {
       auto app = resolveExecutable(exe, display, ext);

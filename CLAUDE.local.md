@@ -121,8 +121,12 @@ Machine-specific settings go in `build-local.env.bat` (gitignored, see `build-lo
    Windows Search, recent files and re-added learned picks. Everything also gets `!"X:\folder\"` terms, *after* the
    text: in front they make `startwith:` several times slower. `EverythingFileIndexer` settings have their own mutex,
    so changing a preference no longer waits for a running query.
+20. `fix(windows): run scripts and programs from file search`
+   `.exe`, `.bat` and `.cmd` are their own handler: `AssocQueryString` returns a literal `%1` for them, which was then
+   launched as a program ("Open with %1", nothing happened). `defaultHandlerExe` now rejects `%1` and `findOpeners` puts
+   a shell open first, before the editors that also handle scripts. Good upstream PR candidate.
 
-Patches 1–4 had no matching upstream PR/issue as of 2026-10-07; 5–19 weren't checked. Once upstream ships a patch's
+Patches 1–4 had no matching upstream PR/issue as of 2026-10-07; 5–20 weren't checked. Once upstream ships a patch's
 change, the merge usually absorbs it; if upstream solved it differently, `git revert` the patch and remove its entry
 here.
 
