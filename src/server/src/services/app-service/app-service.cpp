@@ -142,6 +142,8 @@ bool AppService::showInFileBrowser(const std::filesystem::path &path, bool selec
   return m_provider->showInFileBrowser(path, select);
 }
 
+bool AppService::supportsOpenElevated() const { return m_provider->supportsOpenElevated(); }
+
 bool AppService::canOpenElevated(const std::filesystem::path &path) const {
   return m_provider->canOpenElevated(path);
 }
@@ -184,10 +186,10 @@ std::shared_ptr<AbstractApplication> AppService::findDefaultOpenerForMime(const 
 }
 
 std::vector<std::shared_ptr<AbstractApplication>>
-AppService::findCuratedOpeners(const QString &target) const {
+AppService::findCuratedOpeners(const QString &target, std::optional<bool> isDirectory) const {
   std::set<QString> seenNames;
   std::vector<std::shared_ptr<AbstractApplication>> results;
-  auto openers = findOpeners(target);
+  auto openers = isDirectory ? m_provider->findFileOpeners(target, *isDirectory) : findOpeners(target);
 
   results.reserve(openers.size());
 

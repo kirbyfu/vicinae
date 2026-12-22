@@ -79,6 +79,7 @@ public:
   std::shared_ptr<AbstractApplication> findDefaultOpener(const QString &target) const;
   std::shared_ptr<AbstractApplication> findDefaultOpenerForMime(const QString &mime) const;
   bool showInFileBrowser(const std::filesystem::path &path, bool select) const;
+  bool supportsOpenElevated() const;
   bool canOpenElevated(const std::filesystem::path &path) const;
   bool openElevated(const std::filesystem::path &path) const;
   bool canOpenTerminalAt() const;
@@ -104,7 +105,8 @@ public:
    * For instance, it will get rid of entries that have a similar name, although they are different
    * applications on a technical perspective.
    */
-  std::vector<std::shared_ptr<AbstractApplication>> findCuratedOpeners(const QString &target) const;
+  std::vector<std::shared_ptr<AbstractApplication>>
+  findCuratedOpeners(const QString &target, std::optional<bool> isDirectory = std::nullopt) const;
 
   AppService(OmniDatabase &db);
 

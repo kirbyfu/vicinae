@@ -209,6 +209,14 @@ public:
   virtual std::vector<AppPtr> findOpeners(const Target &target) const = 0;
 
   /**
+   * Same as `findOpeners`, for a file that is known to be a directory or not, which saves asking the disk.
+   */
+  virtual std::vector<AppPtr> findFileOpeners(const Target &path, bool isDirectory) const {
+    (void)isDirectory;
+    return findOpeners(path);
+  }
+
+  /**
    * Find the default opener for the given target, or a null pointer if none could be found.
    */
   virtual AppPtr findDefaultOpener(const Target &target) const = 0;
@@ -290,6 +298,7 @@ public:
   /**
    * Whether `openElevated` supports this file. Only Windows can elevate (UAC) on demand.
    */
+  virtual bool supportsOpenElevated() const { return false; }
   virtual bool canOpenElevated(const std::filesystem::path &path) const { return false; }
 
   /**

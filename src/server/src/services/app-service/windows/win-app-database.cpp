@@ -32,6 +32,8 @@
 #include <QMimeDatabase>
 #include <array>
 #include <chrono>
+#include <map>
+#include <mutex>
 #include <string>
 
 namespace fs = std::filesystem;
@@ -389,13 +391,49 @@ std::optional<QString> extensionTargetForMime(const QString &mime) {
   return QStringLiteral("content.") + suffix;
 }
 
-std::optional<std::wstring> assocQueryString(ASSOCSTR type, const std::wstring &assoc) {
+// Openers are looked up for every selected file, on the UI thread, and the shell can take its time to answer.
+// Changed associations are picked up after a minute.
+template <typename Key, typename Value> class AssociationCache {
+public:
+  template <typename Query> Value get(const Key &key, Query &&query) {
+    constexpr std::chrono::minutes LIFETIME{1};
+    auto const now = std::chrono::steady_clock::now();
+
+    {
+      std::scoped_lock lock(m_mutex);
+      if (auto it = m_entries.find(key); it != m_entries.end() && now - it->second.at < LIFETIME) {
+        return it->second.value;
+      }
+    }
+
+    Value value = query();
+    std::scoped_lock lock(m_mutex);
+    m_entries.insert_or_assign(key, Entry{value, now});
+    return value;
+  }
+
+private:
+  struct Entry {
+    Value value;
+    std::chrono::steady_clock::time_point at;
+  };
+
+  std::mutex m_mutex;
+  std::map<Key, Entry> m_entries;
+};
+
+std::optional<std::wstring> queryAssocString(ASSOCSTR type, const std::wstring &assoc) {
   wchar_t buf[1024];
   DWORD len = 1024;
   if (SUCCEEDED(AssocQueryStringW(ASSOCF_NONE, type, assoc.c_str(), nullptr, buf, &len)) && len > 1) {
     return std::wstring(buf, len - 1);
   }
   return std::nullopt;
+}
+
+std::optional<std::wstring> assocQueryString(ASSOCSTR type, const std::wstring &assoc) {
+  static AssociationCache<std::pair<ASSOCSTR, std::wstring>, std::optional<std::wstring>> cache;
+  return cache.get({type, assoc}, [&] { return queryAssocString(type, assoc); });
 }
 
 QString friendlyAppName(const std::wstring &assoc) {
@@ -423,8 +461,9 @@ bool isRegisteredProtocol(const std::wstring &scheme) {
                       &size) == ERROR_SUCCESS;
 }
 
-std::vector<std::pair<fs::path, QString>> enumExtensionHandlers(const std::wstring &ext,
-                                                                ASSOC_FILTER filter) {
+using ExtensionHandlers = std::vector<std::pair<fs::path, QString>>;
+
+ExtensionHandlers queryExtensionHandlers(const std::wstring &ext, ASSOC_FILTER filter) {
   std::vector<std::pair<fs::path, QString>> result;
 
   ComPtr<IEnumAssocHandlers> handlers;
@@ -445,6 +484,11 @@ std::vector<std::pair<fs::path, QString>> enumExtensionHandlers(const std::wstri
   }
 
   return result;
+}
+
+ExtensionHandlers enumExtensionHandlers(const std::wstring &ext, ASSOC_FILTER filter) {
+  static AssociationCache<std::pair<std::wstring, ASSOC_FILTER>, ExtensionHandlers> cache;
+  return cache.get({ext, filter}, [&] { return queryExtensionHandlers(ext, filter); });
 }
 
 ComPtr<IShellItemArray> shellItemArrayFromParsingNames(const std::vector<QString> &names) {
@@ -1032,16 +1076,12 @@ WindowsAppDatabase::AppPtr WindowsAppDatabase::appForExecutable(const fs::path &
   return std::make_shared<WindowsApplication>(std::move(data));
 }
 
-WindowsAppDatabase::AppPtr WindowsAppDatabase::makeShellOpenApp(const QString &target) const {
-  const auto assoc = classifyTarget(target);
-  const QString assocValue = assoc ? QString::fromStdWString(assoc->value) : QString();
-  const bool selfHandled = assoc && runsItself(assoc->value);
-  const QString friendly = selfHandled ? QStringLiteral("Windows")
-                           : assoc     ? friendlyAppName(assoc->value)
-                                       : QString();
+WindowsAppDatabase::AppPtr WindowsAppDatabase::makeShellOpenApp(const QString &target,
+                                                                const std::wstring &assoc) const {
+  const QString friendly = runsItself(assoc) ? QStringLiteral("Windows") : friendlyAppName(assoc);
 
   WindowsApplication::Data data;
-  data.id = QStringLiteral("shell-open:") + assocValue;
+  data.id = QStringLiteral("shell-open:") + QString::fromStdWString(assoc);
   data.displayName = friendly.isEmpty() ? QStringLiteral("Open") : friendly;
   data.kind = ShellOpenApp{target};
   return std::make_shared<WindowsApplication>(std::move(data));
@@ -1050,29 +1090,45 @@ WindowsAppDatabase::AppPtr WindowsAppDatabase::makeShellOpenApp(const QString &t
 std::vector<WindowsAppDatabase::AppPtr> WindowsAppDatabase::findOpeners(const Target &target) const {
   const auto assoc = classifyTarget(target);
   if (!assoc) return {};
+  return openersFor(target, assoc->value, assoc->kind == AssocKind::Extension,
+                    assoc->kind == AssocKind::Directory);
+}
 
+std::vector<WindowsAppDatabase::AppPtr> WindowsAppDatabase::findFileOpeners(const Target &path,
+                                                                            bool isDirectory) const {
+  if (isDirectory) return openersFor(path, L"Directory", false, true);
+
+  const std::wstring ext = lowerExtension(fs::path(path.toStdWString()));
+  if (ext.empty()) return {};
+  return openersFor(path, ext, true, false);
+}
+
+std::vector<WindowsAppDatabase::AppPtr> WindowsAppDatabase::openersFor(const Target &target,
+                                                                       const std::wstring &assoc,
+                                                                       bool isExtension,
+                                                                       bool isDirectory) const {
   ScopedCom com;
   std::vector<AppPtr> result;
 
   // the handler enumeration order does not reflect the user's default choice
-  if (assoc->kind == AssocKind::Extension) {
-    const QString ext = QString::fromStdWString(assoc->value);
-    if (auto exe = defaultHandlerExe(assoc->value)) {
-      result.emplace_back(resolveExecutable(*exe, friendlyAppName(assoc->value), ext));
-    } else if (runsItself(assoc->value)) {
-      result.emplace_back(makeShellOpenApp(target)); // before the editors that also handle scripts
+  if (isExtension) {
+    const QString ext = QString::fromStdWString(assoc);
+    if (auto exe = defaultHandlerExe(assoc)) {
+      result.emplace_back(resolveExecutable(*exe, friendlyAppName(assoc), ext));
+    } else if (runsItself(assoc)) {
+      result.emplace_back(makeShellOpenApp(target, assoc)); // before the editors that also handle scripts
     }
-    for (auto &[exe, display] : enumExtensionHandlers(assoc->value, ASSOC_FILTER_RECOMMENDED)) {
+    for (auto &[exe, display] : enumExtensionHandlers(assoc, ASSOC_FILTER_RECOMMENDED)) {
       auto app = resolveExecutable(exe, display, ext);
       const bool dup = std::ranges::any_of(result, [&](const AppPtr &r) { return r->id() == app->id(); });
       if (!dup) result.emplace_back(std::move(app));
     }
   }
 
-  if (assoc->kind == AssocKind::Directory) {
+  if (isDirectory) {
     if (auto browser = fileBrowser()) result.emplace_back(std::move(browser));
-    for (auto &[exe, display] : enumExtensionHandlers(assoc->value, ASSOC_FILTER_NONE)) {
-      auto app = resolveExecutable(exe, display, QString::fromStdWString(assoc->value));
+    for (auto &[exe, display] : enumExtensionHandlers(assoc, ASSOC_FILTER_NONE)) {
+      auto app = resolveExecutable(exe, display, QString::fromStdWString(assoc));
       const bool dup = std::ranges::any_of(result, [&](const AppPtr &r) { return r->id() == app->id(); });
       if (!dup) result.emplace_back(std::move(app));
     }
@@ -1080,10 +1136,10 @@ std::vector<WindowsAppDatabase::AppPtr> WindowsAppDatabase::findOpeners(const Ta
 
   // Protocols have no handler enumeration, and UWP handlers expose no exe.
   if (result.empty()) {
-    if (auto exe = defaultHandlerExe(assoc->value))
-      result.emplace_back(resolveExecutable(*exe, friendlyAppName(assoc->value)));
+    if (auto exe = defaultHandlerExe(assoc))
+      result.emplace_back(resolveExecutable(*exe, friendlyAppName(assoc)));
     else
-      result.emplace_back(makeShellOpenApp(target));
+      result.emplace_back(makeShellOpenApp(target, assoc));
   }
 
   return result;
@@ -1098,7 +1154,7 @@ WindowsAppDatabase::AppPtr WindowsAppDatabase::findDefaultOpener(const Target &t
   ScopedCom com;
   if (auto exe = defaultHandlerExe(assoc->value))
     return resolveExecutable(*exe, friendlyAppName(assoc->value));
-  return makeShellOpenApp(target); // UWP handler: defer to the shell
+  return makeShellOpenApp(target, assoc->value); // UWP handler: defer to the shell
 }
 
 std::vector<WindowsAppDatabase::AppPtr> WindowsAppDatabase::findOpenersForMime(const QString &mime) const {

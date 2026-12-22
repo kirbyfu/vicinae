@@ -7,6 +7,7 @@
 #include <QTimer>
 #include <atomic>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -31,6 +32,7 @@ public:
                              const LaunchTerminalCommandOptions &opts = {}) const override;
 
   std::vector<AppPtr> findOpeners(const Target &target) const override;
+  std::vector<AppPtr> findFileOpeners(const Target &path, bool isDirectory) const override;
   AppPtr findDefaultOpener(const Target &target) const override;
   std::vector<AppPtr> findOpenersForMime(const QString &mime) const override;
   AppPtr findDefaultOpenerForMime(const QString &mime) const override;
@@ -44,6 +46,7 @@ public:
   AppPtr webBrowser() const override;
   AppPtr terminalEmulator() const override;
   bool showInFileBrowser(const std::filesystem::path &path, bool select) const override;
+  bool supportsOpenElevated() const override { return true; }
   bool canOpenElevated(const std::filesystem::path &path) const override;
   bool openElevated(const std::filesystem::path &path) const override;
   bool canOpenTerminalAt() const override;
@@ -70,7 +73,9 @@ private:
   AppPtr resolveExecutable(const std::filesystem::path &exe, const QString &name,
                            const QString &openerExtension = {}) const;
 
-  AppPtr makeShellOpenApp(const QString &target) const;
+  AppPtr makeShellOpenApp(const QString &target, const std::wstring &assoc) const;
+  std::vector<AppPtr> openersFor(const Target &target, const std::wstring &assoc, bool isExtension,
+                                 bool isDirectory) const;
 
   std::vector<std::shared_ptr<WindowsApplication>> m_apps;
   std::unordered_map<QString, std::shared_ptr<WindowsApplication>> m_appsById;

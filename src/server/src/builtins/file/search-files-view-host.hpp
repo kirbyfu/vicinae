@@ -6,6 +6,7 @@
 #include "builtins/file/search-files-model.hpp"
 #include "services/files-service/abstract-file-indexer.hpp"
 #include <QStringList>
+#include <QElapsedTimer>
 #include <QTimer>
 #include <qfuturewatcher.h>
 #include <qmimedatabase.h>
@@ -62,6 +63,7 @@ private:
   void handleDebounce();
   void handleSearchResults();
   void loadDetail(const std::filesystem::path &path);
+  void handleDetail();
   void clearDetail();
   void toggleDetail();
   void restoreCategoryFilter();
@@ -72,6 +74,14 @@ private:
   using Watcher = QFutureWatcher<std::vector<IndexerFileResult>>;
   using RecentWatcher = QFutureWatcher<std::vector<std::filesystem::path>>;
 
+  struct FileDetail {
+    std::filesystem::path path;
+    QString mimeType;
+    QString lastModified;
+    QString imageSource;
+    QString textContent;
+  };
+
   static constexpr int RECENT_FILES_LIMIT = 50;
 
   SearchFilesSection m_section;
@@ -79,12 +89,13 @@ private:
   Watcher m_pendingResults;
   RecentWatcher m_pendingRecent;
   QString m_lastSearchText;
-  QMimeDatabase m_mimeDb;
+  QElapsedTimer m_searchTimer;
   ResultMode m_resultMode = ResultMode::Recent;
 
   bool m_hasDetail = false;
   bool m_detailEnabled = true;
   std::optional<std::filesystem::path> m_selectedPath;
+  QFutureWatcher<FileDetail> m_pendingDetail;
   QString m_detailName;
   QString m_detailPath;
   QString m_detailMimeType;

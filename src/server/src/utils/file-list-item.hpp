@@ -184,8 +184,11 @@ private:
   Options m_opts;
 };
 
+// Built for every selected result while the user types, so it must not wait for the disk: the type comes from
+// the file name, and `isDirectory` saves asking when the caller knows.
 inline std::unique_ptr<ActionPanelState> actionPanel(const std::filesystem::path &path,
-                                                     const ApplicationContext *ctx) {
+                                                     const ApplicationContext *ctx,
+                                                     std::optional<bool> isDirectory = std::nullopt) {
   // extensions for which we allow granting executable permission on the fly
   // most of the time we want to avoid doing that, but for e.g AppImages that's
   // what a lot of users would expect.
@@ -194,10 +197,12 @@ inline std::unique_ptr<ActionPanelState> actionPanel(const std::filesystem::path
   QMimeDatabase mimeDb;
   auto panel = std::make_unique<ListActionPanelState>();
   auto section = panel->createSection();
-  auto mime = mimeDb.mimeTypeForFile(QString::fromStdString(path.string()));
+  auto mime = isDirectory.value_or(false) ? mimeDb.mimeTypeForName(QStringLiteral("inode/directory"))
+                                          : mimeDb.mimeTypeForFile(QString::fromStdString(path.string()),
+                                                                   QMimeDatabase::MatchExtension);
   auto appDb = ctx->services->appDb();
   auto pasteService = ctx->services->pasteService();
-  auto openers = appDb->findCuratedOpeners(QString::fromStdString(path.string()));
+  auto openers = appDb->findCuratedOpeners(QString::fromStdString(path.string()), isDirectory);
   auto fileBrowser = appDb->fileBrowser();
 
   if (!openers.empty()) {
@@ -219,7 +224,9 @@ inline std::unique_ptr<ActionPanelState> actionPanel(const std::filesystem::path
     }
   }
 
-  if (appDb->canOpenElevated(path)) { section->addAction(new OpenElevatedAction(path)); }
+  if (isDirectory ? !*isDirectory && appDb->supportsOpenElevated() : appDb->canOpenElevated(path)) {
+    section->addAction(new OpenElevatedAction(path));
+  }
 
   if (fileBrowser) { section->addAction(new RevealFileInFolderAction(path)); }
 

@@ -9,6 +9,9 @@
 #include "ui/views/view-utils.hpp"
 #include <common/file-category.hpp>
 #include <QFileInfo>
+#include <QMimeDatabase>
+#include <QThreadPool>
+#include <QtConcurrent/QtConcurrentRun>
 #include <ranges>
 
 using namespace std::chrono_literals;
@@ -36,6 +39,18 @@ vicinae::FileCategory categoryForPath(const fs::path &path) {
   std::error_code ec;
   return vicinae::fileCategoryFor(path, fs::is_directory(path, ec));
 }
+
+// Of its own, so that a stuck disk only holds up previews. Never destroyed: that would wait for the disk.
+QThreadPool *detailPool() {
+  static auto *pool = [] {
+    auto *created = new QThreadPool;
+    created->setMaxThreadCount(2);
+    return created;
+  }();
+  return pool;
+}
+
+constexpr qint64 SLOW_SEARCH_MS = 150;
 
 } // namespace
 
@@ -69,6 +84,7 @@ void SearchFilesViewHost::initialize() {
   m_debounce.setSingleShot(true);
   connect(&m_debounce, &QTimer::timeout, this, &SearchFilesViewHost::handleDebounce);
   connect(&m_pendingResults, &Watcher::finished, this, &SearchFilesViewHost::handleSearchResults);
+  connect(&m_pendingDetail, &QFutureWatcher<FileDetail>::finished, this, &SearchFilesViewHost::handleDetail);
   connect(&m_pendingRecent, &RecentWatcher::finished, this, &SearchFilesViewHost::handleRecentFiles);
 }
 
@@ -97,7 +113,7 @@ void SearchFilesViewHost::textChanged(const QString &text) {
       return;
     }
 
-    m_section.setFiles({path}, tr("Direct file path"));
+    m_section.setFiles({{.path = path}}, tr("Direct file path"));
     return;
   }
 
@@ -135,7 +151,12 @@ void SearchFilesViewHost::handleRecentFiles() {
   }
 
   setLoading(false);
-  m_section.setFiles(std::move(recentFiles), tr("Recently Accessed"));
+  std::vector<FileRow> rows;
+  rows.reserve(recentFiles.size());
+  for (auto &path : recentFiles) {
+    rows.push_back({.path = std::move(path)});
+  }
+  m_section.setFiles(std::move(rows), tr("Recently Accessed"));
 }
 
 void SearchFilesViewHost::renderEmptyQuery() {
@@ -155,7 +176,11 @@ void SearchFilesViewHost::startIndexedSearch(const QString &query) {
   m_lastSearchText = query;
   m_resultMode = ResultMode::IndexedSearch;
   setLoading(true);
-  m_pendingResults.setFuture(fileService->queryAsync(query.toStdString(), {.category = selectedCategory()}));
+  m_searchTimer.start();
+  auto future = fileService->queryAsync(query.toStdString(), {.category = selectedCategory()});
+  // the watcher still reports it; this only keeps the previous results from being drawn once more
+  fileService->waitBriefly(future);
+  m_pendingResults.setFuture(future);
 }
 
 void SearchFilesViewHost::handleDebounce() {
@@ -174,14 +199,28 @@ void SearchFilesViewHost::handleSearchResults() {
   if (m_resultMode != ResultMode::IndexedSearch) return;
   if (searchText() != m_lastSearchText) return;
 
+  qint64 const found = m_searchTimer.elapsed();
   setLoading(false);
-  auto results = m_pendingResults.result();
-  auto paths =
-      results | std::views::transform([](auto &&f) { return f.path; }) | std::ranges::to<std::vector>();
-  m_section.setFiles(std::move(paths), m_lastSearchText.isEmpty() ? tr("Recently Modified") : tr("Results"));
+  std::vector<FileRow> rows;
+
+  for (auto &file : m_pendingResults.result()) {
+    rows.push_back({std::move(file.path), file.category == vicinae::FileCategory::Directory});
+  }
+
+  m_section.setFiles(std::move(rows), m_lastSearchText.isEmpty() ? tr("Recently Modified") : tr("Results"));
+
+  if (qint64 const total = m_searchTimer.elapsed(); total >= SLOW_SEARCH_MS) {
+    qInfo().noquote() << QStringLiteral("Slow file search: results after %1 ms, shown %2 ms later")
+                             .arg(found)
+                             .arg(total - found);
+  }
 }
 
+// The preview reads the file, which can take long on a slow, sleeping or remote disk. The selection moves
+// with every key typed, so none of that may happen on this thread.
 void SearchFilesViewHost::loadDetail(const fs::path &path) {
+  bool const sameFile = m_selectedPath == path && m_hasDetail;
+
   m_selectedPath = path;
   if (!m_detailEnabled) return;
 
@@ -189,14 +228,40 @@ void SearchFilesViewHost::loadDetail(const fs::path &path) {
   m_detailName = QString::fromStdString(getLastPathComponent(path));
   m_detailPath = QString::fromStdString(compressPath(path).string());
 
-  QFileInfo const info(QString::fromStdString(path.string()));
-  m_detailLastModified = info.lastModified().toString();
+  if (!sameFile) {
+    m_detailMimeType.clear();
+    m_detailLastModified.clear();
+    m_detailImageSource.clear();
+    m_detailTextContent.clear();
+  }
 
-  auto preview = qml::resolveFilePreview(path, m_mimeDb);
-  m_detailMimeType = preview.mimeType;
-  m_detailImageSource = preview.imageSource;
-  m_detailTextContent = preview.textContent;
+  emit detailChanged();
 
+  m_pendingDetail.cancel(); // skipped if it has not started yet
+  m_pendingDetail.setFuture(QtConcurrent::run(detailPool(), [path]() {
+    QMimeDatabase mimeDb;
+    auto preview = qml::resolveFilePreview(path, mimeDb);
+
+    return FileDetail{
+        .path = path,
+        .mimeType = std::move(preview.mimeType),
+        .lastModified = QFileInfo(QString::fromStdString(path.string())).lastModified().toString(),
+        .imageSource = std::move(preview.imageSource),
+        .textContent = std::move(preview.textContent),
+    };
+  }));
+}
+
+void SearchFilesViewHost::handleDetail() {
+  if (m_pendingDetail.future().resultCount() == 0) return;
+
+  auto detail = m_pendingDetail.result();
+  if (m_selectedPath != detail.path || !m_hasDetail) return;
+
+  m_detailMimeType = std::move(detail.mimeType);
+  m_detailLastModified = std::move(detail.lastModified);
+  m_detailImageSource = std::move(detail.imageSource);
+  m_detailTextContent = std::move(detail.textContent);
   emit detailChanged();
 }
 
