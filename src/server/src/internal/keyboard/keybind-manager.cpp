@@ -142,6 +142,13 @@ static const std::unordered_map<Keybind, KeybindInfo> &keybindInfos() {
 		.icon = BuiltinIcon::Pencil,
 		.dflt = Keyboard::Shortcut(Qt::Key_E, Qt::ControlModifier | Qt::ShiftModifier)
 	}},
+	{Keybind::ToggleFoldersOnly, KeybindInfo{
+		.id = "action.toggle-folders-only",
+		.name = QCoreApplication::translate("keybind-manager", "Toggle Folders Only"),
+		.description = QCoreApplication::translate("keybind-manager", "Toggle filtering file search results to folders only"),
+		.icon = BuiltinIcon::Folder,
+		.dflt = Keyboard::Shortcut(Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier)
+	}},
 #ifdef Q_OS_WIN
 	{Keybind::RunAsAdministrator, KeybindInfo{
 		.id = "action.run-as-administrator",

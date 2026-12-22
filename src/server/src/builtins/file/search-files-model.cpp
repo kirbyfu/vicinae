@@ -2,6 +2,7 @@
 #include <QUrl>
 
 #include "builtins/file/search-files-model.hpp"
+#include "keyboard/keybind.hpp"
 #include "utils/file-list-item.hpp"
 #include "utils/utils.hpp"
 
@@ -35,11 +36,26 @@ std::optional<ImageURL> SearchFilesSection::itemIcon(int i) const {
 std::unique_ptr<ActionPanelState> SearchFilesSection::actionPanel(int i) const {
   auto panel = FileActions::actionPanel(m_files.at(i), scope().appContext());
 
-  if (m_onToggleDetail) {
-    auto toggle = new StaticAction(QCoreApplication::translate("SearchFilesSection", "Toggle Details"),
-                                   ImageURL::builtin(BuiltinIcon::AppWindowSidebarRight), m_onToggleDetail);
-    toggle->setShortcut(Keyboard::Shortcut(Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier));
-    panel->createSection()->addAction(toggle);
+  if (m_onToggleFoldersOnly || m_onToggleDetail) {
+    auto *viewSection = panel->createSection();
+
+    if (m_onToggleFoldersOnly) {
+      const QString title = m_foldersOnlyActionTitle
+                                ? m_foldersOnlyActionTitle()
+                                : QCoreApplication::translate("SearchFilesSection", "Show Folders Only");
+      auto *toggleFolders =
+          new StaticAction(title, ImageURL::builtin(BuiltinIcon::Folder), m_onToggleFoldersOnly);
+      toggleFolders->setShortcut(Keybind::ToggleFoldersOnly);
+      viewSection->addAction(toggleFolders);
+    }
+
+    if (m_onToggleDetail) {
+      auto *toggle =
+          new StaticAction(QCoreApplication::translate("SearchFilesSection", "Toggle Details"),
+                           ImageURL::builtin(BuiltinIcon::AppWindowSidebarRight), m_onToggleDetail);
+      toggle->setShortcut(Keyboard::Shortcut(Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier));
+      viewSection->addAction(toggle);
+    }
   }
 
   return panel;

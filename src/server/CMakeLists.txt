@@ -580,6 +580,7 @@ set(SRCS
 	src/builtins/notes/notes-view-host.hpp
 	src/builtins/system/open-tool.cpp
 
+	src/builtins/file/file-category-filter.hpp
 	src/builtins/file/search-files-model.hpp
 	src/builtins/file/search-files-model.cpp
 	src/builtins/file/search-files-view-host.hpp
@@ -1935,6 +1936,7 @@ if (BUILD_TESTS AND UNIX AND NOT APPLE)
 		src/services/files-service/windows/win-file-candidates.cpp
 		src/services/files-service/windows/everything/everything-file-indexer.cpp
 		tests/everything-file-indexer.cpp
+		tests/file-category-filter.cpp
 		tests/pactl-audio-control.cpp
 		tests/fish-audio-transcript.cpp
 		tests/clipboard-mime.cpp

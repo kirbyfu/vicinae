@@ -20,6 +20,7 @@ enum class Keybind : uint8_t {
   RemoveAction,
   DangerousRemoveAction,
   RunAsAdministrator,
+  ToggleFoldersOnly,
   EditAction,
   EditSecondaryAction,
   MoveUpAction,

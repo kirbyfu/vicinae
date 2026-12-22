@@ -2,6 +2,7 @@
 #include <QtQml/qqmlregistration.h>
 #include "ui/quick/completion-model.hpp"
 #include "ui/views/list-view-host.hpp"
+#include "builtins/file/file-category-filter.hpp"
 #include "builtins/file/search-files-model.hpp"
 #include "services/files-service/abstract-file-indexer.hpp"
 #include <QStringList>
@@ -43,12 +44,17 @@ public:
   QString detailImageSource() const { return m_detailImageSource; }
   QString detailTextContent() const { return m_detailTextContent; }
   CompletionModel *categoryFilterModel() { return &m_categoryFilterModel; }
-  int currentCategoryFilter() const { return m_currentCategoryFilter; }
+  int currentCategoryFilter() const { return m_categoryFilter.current(); }
 
-  Q_INVOKABLE void setCategoryFilter(int index);
+  Q_INVOKABLE void setCategoryFilter(int index, bool persist = true);
+  void toggleFoldersOnly();
+
+protected:
+  std::unique_ptr<ActionPanelState> emptyActionPanel() override;
 
 private:
   QStringList categoryFilterOptions() const;
+  QString foldersOnlyActionTitle() const;
   void renderRecentFiles();
   void handleRecentFiles();
   void renderEmptyQuery();
@@ -86,5 +92,5 @@ private:
   QString m_detailImageSource;
   QString m_detailTextContent;
   CompletionModel m_categoryFilterModel{this};
-  int m_currentCategoryFilter = 0;
+  FileCategoryFilterState m_categoryFilter;
 };

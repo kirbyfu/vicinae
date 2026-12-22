@@ -17,6 +17,10 @@ public:
   }
 
   void setOnToggleDetail(std::function<void()> cb) { m_onToggleDetail = std::move(cb); }
+  void setOnToggleFoldersOnly(std::function<void()> cb) { m_onToggleFoldersOnly = std::move(cb); }
+  void setFoldersOnlyActionTitle(std::function<QString()> titleFn) {
+    m_foldersOnlyActionTitle = std::move(titleFn);
+  }
 
   // Shows each file's parent directory as the subtitle, for when no detail panel shows the path.
   void setShowParentPath(bool value);
@@ -41,5 +45,7 @@ private:
   QString m_sectionName;
   std::function<void(const std::filesystem::path &)> m_onFileSelected;
   std::function<void()> m_onToggleDetail;
+  std::function<void()> m_onToggleFoldersOnly;
+  std::function<QString()> m_foldersOnlyActionTitle;
   bool m_showParentPath = false;
 };

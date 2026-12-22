@@ -1,6 +1,10 @@
 #include "builtins/file/search-files-view-host.hpp"
+#include "keyboard/keybind.hpp"
 #include "service-registry.hpp"
+#include "services/builtin-icon/builtin-icon.hpp"
 #include "services/files-service/file-service.hpp"
+#include "ui/action-panel/action-panel-state.hpp"
+#include "ui/action-panel/action.hpp"
 #include "utils/utils.hpp"
 #include "ui/views/view-utils.hpp"
 #include <common/file-category.hpp>
@@ -51,6 +55,8 @@ void SearchFilesViewHost::initialize() {
 
   m_section.setOnFileSelected([this](const fs::path &p) { loadDetail(p); });
   m_section.setOnToggleDetail([this] { toggleDetail(); });
+  m_section.setOnToggleFoldersOnly([this] { toggleFoldersOnly(); });
+  m_section.setFoldersOnlyActionTitle([this] { return foldersOnlyActionTitle(); });
   m_detailEnabled = command()->storage().getItem("showDetail").toBool(true);
   m_section.setShowParentPath(!m_detailEnabled);
   model()->addSource(&m_section);
@@ -58,6 +64,7 @@ void SearchFilesViewHost::initialize() {
   setSearchPlaceholderText(tr("Search for files..."));
   m_categoryFilterModel.setStringOptions(categoryFilterOptions());
   restoreCategoryFilter();
+  setActions(emptyActionPanel());
 
   m_debounce.setSingleShot(true);
   connect(&m_debounce, &QTimer::timeout, this, &SearchFilesViewHost::handleDebounce);
@@ -232,14 +239,44 @@ QStringList SearchFilesViewHost::categoryFilterOptions() const {
           tr("Audio"), tr("Documents"), tr("Archives"),    tr("Applications")};
 }
 
-void SearchFilesViewHost::setCategoryFilter(int index) {
+QString SearchFilesViewHost::foldersOnlyActionTitle() const {
+  const int target = m_categoryFilter.nextToggleTarget();
+  if (target == FileCategoryFilterState::DIRECTORIES_INDEX) return tr("Show Folders Only");
+  if (target == FileCategoryFilterState::ALL_INDEX) return tr("Show All Results");
+  return tr("Show %1").arg(categoryFilterOptions().value(target));
+}
+
+std::unique_ptr<ActionPanelState> SearchFilesViewHost::emptyActionPanel() {
+  auto panel = std::make_unique<ActionPanelState>();
+  auto *section = panel->createSection();
+  auto *toggleFolders = new StaticAction(foldersOnlyActionTitle(), ImageURL::builtin(BuiltinIcon::Folder),
+                                         [this] { toggleFoldersOnly(); });
+  toggleFolders->setShortcut(Keybind::ToggleFoldersOnly);
+  section->addAction(toggleFolders);
+  return panel;
+}
+
+void SearchFilesViewHost::toggleFoldersOnly() {
+  setCategoryFilter(m_categoryFilter.nextToggleTarget(), /*persist=*/false);
+}
+
+void SearchFilesViewHost::setCategoryFilter(int index, bool persist) {
   if (index < 0 || index >= categoryFilterOptions().size()) return;
-  if (index == m_currentCategoryFilter) return;
 
-  m_currentCategoryFilter = index;
-  emit currentCategoryFilterChanged();
+  const bool wasTemporary = m_categoryFilter.isTemporaryToggle();
+  const bool changed = m_categoryFilter.apply(index, persist);
 
-  command()->storage().setItem("fileCategory", categoryFilterKeys().value(index));
+  if (persist) {
+    if (!changed && !wasTemporary) return;
+    command()->storage().setItem("fileCategory", categoryFilterKeys().value(index));
+  } else if (!changed) {
+    return;
+  }
+
+  if (changed) emit currentCategoryFilterChanged();
+  model()->refreshActionPanel();
+
+  if (!changed) return;
 
   if (searchText().isEmpty()) {
     renderEmptyQuery();
@@ -255,12 +292,12 @@ void SearchFilesViewHost::restoreCategoryFilter() {
   const int index = categoryFilterKeys().indexOf(saved.toString());
   if (index <= 0) return;
 
-  m_currentCategoryFilter = index;
+  m_categoryFilter.restore(index);
   emit currentCategoryFilterChanged();
 }
 
 std::optional<vicinae::FileCategory> SearchFilesViewHost::selectedCategory() const {
-  switch (m_currentCategoryFilter) {
+  switch (m_categoryFilter.current()) {
   case 1:
     return vicinae::FileCategory::Other;
   case 2:
