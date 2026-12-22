@@ -30,6 +30,8 @@
 #include <QDebug>
 #include <QFileInfo>
 #include <QMimeDatabase>
+#include <QThreadPool>
+#include <QtConcurrent/QtConcurrentRun>
 #include <array>
 #include <chrono>
 #include <map>
@@ -391,24 +393,34 @@ std::optional<QString> extensionTargetForMime(const QString &mime) {
   return QStringLiteral("content.") + suffix;
 }
 
-// Openers are looked up for every selected file, on the UI thread, and the shell can take its time to answer.
-// Changed associations are picked up after a minute.
+// Openers are looked up for every selected file, on the UI thread, and listing the programs for one type
+// takes the shell up to 100 ms. Answers older than a minute are still used while a worker asks again.
 template <typename Key, typename Value> class AssociationCache {
 public:
-  template <typename Query> Value get(const Key &key, Query &&query) {
+  using Query = Value (*)(const Key &);
+
+  explicit AssociationCache(Query query) : m_query(query) {}
+
+  Value get(const Key &key) {
     constexpr std::chrono::minutes LIFETIME{1};
     auto const now = std::chrono::steady_clock::now();
 
     {
       std::scoped_lock lock(m_mutex);
-      if (auto it = m_entries.find(key); it != m_entries.end() && now - it->second.at < LIFETIME) {
+      if (auto it = m_entries.find(key); it != m_entries.end()) {
+        if (now - it->second.at >= LIFETIME) {
+          it->second.at = now; // one refresh at a time
+          QThreadPool::globalInstance()->start([this, key] {
+            ScopedCom com;
+            store(key, m_query(key));
+          });
+        }
         return it->second.value;
       }
     }
 
-    Value value = query();
-    std::scoped_lock lock(m_mutex);
-    m_entries.insert_or_assign(key, Entry{value, now});
+    Value value = m_query(key);
+    store(key, value);
     return value;
   }
 
@@ -418,6 +430,12 @@ private:
     std::chrono::steady_clock::time_point at;
   };
 
+  void store(const Key &key, Value value) {
+    std::scoped_lock lock(m_mutex);
+    m_entries.insert_or_assign(key, Entry{std::move(value), std::chrono::steady_clock::now()});
+  }
+
+  Query m_query;
   std::mutex m_mutex;
   std::map<Key, Entry> m_entries;
 };
@@ -432,8 +450,11 @@ std::optional<std::wstring> queryAssocString(ASSOCSTR type, const std::wstring &
 }
 
 std::optional<std::wstring> assocQueryString(ASSOCSTR type, const std::wstring &assoc) {
-  static AssociationCache<std::pair<ASSOCSTR, std::wstring>, std::optional<std::wstring>> cache;
-  return cache.get({type, assoc}, [&] { return queryAssocString(type, assoc); });
+  using Key = std::pair<ASSOCSTR, std::wstring>;
+  // never destroyed: a refresh may still be running at exit
+  static auto &cache = *new AssociationCache<Key, std::optional<std::wstring>>(
+      [](const Key &key) { return queryAssocString(key.first, key.second); });
+  return cache.get({type, assoc});
 }
 
 QString friendlyAppName(const std::wstring &assoc) {
@@ -487,8 +508,25 @@ ExtensionHandlers queryExtensionHandlers(const std::wstring &ext, ASSOC_FILTER f
 }
 
 ExtensionHandlers enumExtensionHandlers(const std::wstring &ext, ASSOC_FILTER filter) {
-  static AssociationCache<std::pair<std::wstring, ASSOC_FILTER>, ExtensionHandlers> cache;
-  return cache.get({ext, filter}, [&] { return queryExtensionHandlers(ext, filter); });
+  using Key = std::pair<std::wstring, ASSOC_FILTER>;
+  static auto &cache = *new AssociationCache<Key, ExtensionHandlers>(
+      [](const Key &key) { return queryExtensionHandlers(key.first, key.second); });
+  return cache.get({ext, filter});
+}
+
+// So that the first folder or file of a common type doesn't hold up the UI either.
+void preloadAssociations() {
+  QThreadPool::globalInstance()->start([] {
+    ScopedCom com;
+    enumExtensionHandlers(L"Directory", ASSOC_FILTER_NONE);
+
+    for (const wchar_t *ext : {L".txt", L".pdf", L".mkv", L".mp4", L".jpg", L".png", L".mp3", L".zip",
+                               L".docx", L".xlsx", L".epub", L".html", L".json", L".md", L".lnk", L".exe"}) {
+      assocQueryString(ASSOCSTR_EXECUTABLE, ext);
+      assocQueryString(ASSOCSTR_FRIENDLYAPPNAME, ext);
+      enumExtensionHandlers(ext, ASSOC_FILTER_RECOMMENDED);
+    }
+  });
 }
 
 ComPtr<IShellItemArray> shellItemArrayFromParsingNames(const std::vector<QString> &names) {
@@ -625,6 +663,7 @@ struct UwpPackageWatcher {
 WindowsAppDatabase::WindowsAppDatabase() {
   connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { Q_EMIT changed(); });
 
+  preloadAssociations();
   scan();
 
   m_rescanTimer.setInterval(APP_PATHS_RESCAN_INTERVAL);
@@ -650,6 +689,8 @@ WindowsAppDatabase::WindowsAppDatabase() {
     qWarning() << "[win-app-db] package watcher unavailable:" << fromHString(e.message());
   }
 }
+
+WindowsAppDatabase::WindowsAppDatabase(ScanOnly) {}
 
 WindowsAppDatabase::~WindowsAppDatabase() { m_uwpWatcher.reset(); }
 
@@ -909,7 +950,7 @@ void WindowsAppDatabase::refreshUwpCache() {
   }
 }
 
-bool WindowsAppDatabase::scan() {
+void WindowsAppDatabase::scanAll() {
   m_apps.clear();
   m_appsById.clear();
   m_appsByAlias.clear();
@@ -921,9 +962,67 @@ bool WindowsAppDatabase::scan() {
   scanDesktop();
   scanAppPaths();
   scanPortable(); // last: dedupes against everything above
+}
 
+bool WindowsAppDatabase::scan() {
+  ++m_scanGeneration;
+  scanAll();
   installWatches();
   return !m_apps.empty();
+}
+
+// Reading every shortcut can take seconds, during which the launcher must stay usable.
+void WindowsAppDatabase::rescan(std::function<void()> done) {
+  if (m_rescanning) {
+    m_nextRescan = std::move(done);
+    return;
+  }
+
+  struct Scanned {
+    decltype(m_apps) apps;
+    decltype(m_appsById) appsById;
+    decltype(m_appsByAlias) appsByAlias;
+    decltype(m_watchDirs) watchDirs;
+    decltype(m_uwpCache) uwpCache;
+    bool uwpDirty = false;
+  };
+
+  m_rescanning = true;
+
+  QtConcurrent::run(
+      [uwpCache = m_uwpCache, uwpDirty = m_uwpDirty.exchange(false), extraPaths = m_extraSearchPaths] {
+        WindowsAppDatabase scanner{ScanOnly{}};
+        scanner.m_uwpCache = uwpCache;
+        scanner.m_uwpDirty = uwpDirty;
+        scanner.m_extraSearchPaths = extraPaths;
+        scanner.scanAll();
+
+        return std::make_shared<Scanned>(Scanned{
+            .apps = std::move(scanner.m_apps),
+            .appsById = std::move(scanner.m_appsById),
+            .appsByAlias = std::move(scanner.m_appsByAlias),
+            .watchDirs = std::move(scanner.m_watchDirs),
+            .uwpCache = std::move(scanner.m_uwpCache),
+            .uwpDirty = scanner.m_uwpDirty,
+        });
+      })
+      .then(this,
+            [this, generation = m_scanGeneration, done = std::move(done)](std::shared_ptr<Scanned> scanned) {
+              m_rescanning = false;
+              m_uwpCache = std::move(scanned->uwpCache);
+              if (scanned->uwpDirty) m_uwpDirty = true;
+
+              if (generation == m_scanGeneration) {
+                m_apps = std::move(scanned->apps);
+                m_appsById = std::move(scanned->appsById);
+                m_appsByAlias = std::move(scanned->appsByAlias);
+                m_watchDirs = std::move(scanned->watchDirs);
+                installWatches();
+                done();
+              }
+
+              if (auto next = std::exchange(m_nextRescan, std::nullopt)) rescan(std::move(*next));
+            });
 }
 
 void WindowsAppDatabase::installWatches() {

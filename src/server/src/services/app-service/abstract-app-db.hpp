@@ -3,6 +3,7 @@
 #include "keyboard/keyboard.hpp"
 #include "services/app-service/app-preferences.hpp"
 #include "ui/image/url.hpp"
+#include <functional>
 #include <QProcess>
 #include <memory>
 #include <QString>
@@ -149,6 +150,13 @@ public:
    * changing app-related preferences).
    */
   virtual bool scan() = 0;
+
+  // Scans again without holding up the calling thread where that can take long, then calls `done` on it.
+  // `done` is dropped when a `scan()` made in the meantime already brought everything up to date.
+  virtual void rescan(std::function<void()> done) {
+    scan();
+    done();
+  }
 
   /**
    * Launch an instance of the application with the provided set of arguments.

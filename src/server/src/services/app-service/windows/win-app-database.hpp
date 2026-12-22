@@ -6,7 +6,10 @@
 #include <QString>
 #include <QTimer>
 #include <atomic>
+#include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -25,6 +28,7 @@ public:
   std::vector<std::filesystem::path> defaultSearchPaths() const override;
   std::vector<std::filesystem::path> searchPaths() const override;
   bool scan() override;
+  void rescan(std::function<void()> done) override;
 
   bool launch(const AbstractApplication &exec, const std::vector<QString> &args = {}) const override;
   std::unique_ptr<QProcess> shellProcess(const QString &code) const override;
@@ -56,6 +60,10 @@ public:
   AppPtr locationOpener(const AbstractApplication &app) const override;
 
 private:
+  struct ScanOnly {}; // no watchers, for a scan on a worker thread
+  explicit WindowsAppDatabase(ScanOnly);
+
+  void scanAll();
   void scanWin32(const std::vector<std::filesystem::path> &paths); // recursive
   void scanDesktop();                                              // non-recursive
   void scanAppPaths();
@@ -86,6 +94,9 @@ private:
   std::atomic<bool> m_uwpDirty = true; // set from WinRT event threads
   std::unordered_set<QString> m_watchDirs;
   std::vector<std::filesystem::path> m_extraSearchPaths;
+  std::uint64_t m_scanGeneration = 0;
+  bool m_rescanning = false;
+  std::optional<std::function<void()>> m_nextRescan; // requested while one was running
   QFileSystemWatcher m_watcher;
   QTimer m_rescanTimer;
 };

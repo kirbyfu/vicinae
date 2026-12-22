@@ -1,5 +1,4 @@
 #include "app-service.hpp"
-#include "utils/timer.hpp"
 #include <chrono>
 #include <qlogging.h>
 #include <qnumeric.h>
@@ -237,8 +236,15 @@ AppService::AppService(OmniDatabase &db) : m_db(db), m_provider(createLocalProvi
   m_rescanDebounce->setInterval(500);
   connect(m_rescanDebounce, &QTimer::timeout, this, [this] {
     qInfo() << "Scanning apps again, following a directory change...";
-    auto elapsed = timer::time([&]() { scanSync(); });
-    qInfo() << "Done scanning apps, took" << elapsed.count() / 1e6 << "ms";
+    reinstallWatches(m_provider->searchPaths());
+    m_provider->rescan([this, start = std::chrono::steady_clock::now()] {
+      auto const scanned = std::chrono::steady_clock::now();
+      emit appsChanged();
+      auto const applied = std::chrono::steady_clock::now();
+      using Ms = std::chrono::duration<double, std::milli>;
+      qInfo() << "Done scanning apps, took" << Ms(scanned - start).count() << "ms, then"
+              << Ms(applied - scanned).count() << "ms to apply";
+    });
   });
 
   reinstallWatches(m_provider->searchPaths());

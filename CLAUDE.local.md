@@ -132,7 +132,8 @@ Machine-specific settings go in `build-local.env.bat` (gitignored, see `build-lo
    both follow the change journal and save snapshots in `<cache>/file-index/X.fidx`. The unprivileged journal never
    includes names (measured), so without elevation the folders of changed files are listed again.
    "Automatic" uses it once every drive is loaded, and Everything before that or for its syntax (wildcards, paths,
-   `@regex`); "Vicinae index" uses nothing else. Limits: one name per hard-linked file,
+   `@regex`); "Vicinae index" uses nothing else. Starting Vicinae elevated once builds large indexes in seconds; the
+   snapshots work without elevation afterwards. Limits: one name per hard-linked file,
    dates only from the walk or a file's creation/rename, no FAT/exFAT/ReFS or removable/network drives. Why: Everything
    is another process, answers one query at a time and can't abandon one.
 22. `feat(search): merge files into the root search results`
@@ -142,8 +143,10 @@ Machine-specific settings go in `build-local.env.bat` (gitignored, see `build-lo
    and the UI waits up to 40 ms for them so results don't jump. Why: files always came after every app.
 23. `perf(file-search): keep disk and shell work off the UI thread`
    The detail panel (type, date, text preview) loads on its own pool; action panels take the type from the extension
-   and folder/file from the indexer (`findFileOpeners`); association lookups are cached for a minute; learned picks are
-   checked against the index before the disk. Searches over 150 ms are logged ("Slow file search"). Why: each batch of
+   and folder/file from the indexer (`findFileOpeners`); association lookups are cached, preloaded for common types and
+   refreshed on a worker; learned picks are
+   checked against the index before the disk. Searches over 150 ms are logged ("Slow file search"). App rescans (every 5 minutes, and when the Start
+   menu changes) run on a worker (`AbstractAppDatabase::rescan`); they froze the launcher for about 2 s. Why: each batch of
    results opened the first file and asked the shell for its programs before it was drawn.
 
 Patches 1–4 had no matching upstream PR/issue as of 2026-10-07; 5–23 weren't checked. Once upstream ships a patch's
