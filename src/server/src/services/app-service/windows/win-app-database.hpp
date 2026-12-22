@@ -46,6 +46,9 @@ public:
   bool showInFileBrowser(const std::filesystem::path &path, bool select) const override;
   bool canOpenElevated(const std::filesystem::path &path) const override;
   bool openElevated(const std::filesystem::path &path) const override;
+  bool canOpenTerminalAt() const override;
+  bool openTerminalAt(const std::filesystem::path &dir,
+                      const AbstractApplication *terminal = nullptr) const override;
   bool openLocation(const AbstractApplication &app) const override;
   AppPtr locationOpener(const AbstractApplication &app) const override;
 

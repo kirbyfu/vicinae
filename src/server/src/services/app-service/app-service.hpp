@@ -81,6 +81,8 @@ public:
   bool showInFileBrowser(const std::filesystem::path &path, bool select) const;
   bool canOpenElevated(const std::filesystem::path &path) const;
   bool openElevated(const std::filesystem::path &path) const;
+  bool canOpenTerminalAt() const;
+  bool openTerminalAt(const std::filesystem::path &dir, const AbstractApplication *terminal = nullptr) const;
   bool openLocation(const AbstractApplication &app) const;
   bool canUninstall(const AbstractApplication &app) const;
   bool uninstall(const AbstractApplication &app);

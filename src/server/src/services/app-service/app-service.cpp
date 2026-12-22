@@ -150,6 +150,12 @@ bool AppService::openElevated(const std::filesystem::path &path) const {
   return m_provider->openElevated(path);
 }
 
+bool AppService::canOpenTerminalAt() const { return m_provider->canOpenTerminalAt(); }
+
+bool AppService::openTerminalAt(const std::filesystem::path &dir, const AbstractApplication *terminal) const {
+  return m_provider->openTerminalAt(dir, terminal);
+}
+
 bool AppService::openLocation(const AbstractApplication &app) const { return m_provider->openLocation(app); }
 
 bool AppService::canUninstall(const AbstractApplication &app) const { return m_provider->canUninstall(app); }

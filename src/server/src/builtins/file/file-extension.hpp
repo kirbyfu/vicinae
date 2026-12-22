@@ -6,6 +6,8 @@
 #include "builtins/file/search-files-view-host.hpp"
 #include "command/single-view-command-context.hpp"
 #include "command/typed-command.hpp"
+#include "service-registry.hpp"
+#include "services/app-service/app-service.hpp"
 #include "services/files-service/file-preferences.hpp"
 #include "ui/alert/alert.hpp"
 #include "utils.hpp"
@@ -96,6 +98,37 @@ public:
       .description = tr("Name of the Everything instance to connect to. Leave empty for the default "
                         "instance, the Everything 1.5 alpha runs as \"1.5a\"."),
       .required = false,
+  };
+  PreferenceMeta terminal{
+      .title = tr("Terminal"),
+      .description = tr("Terminal used by \"Open Terminal Here\". Defaults to the Windows default terminal."),
+      .placeholder = tr("System Default"),
+      .required = false,
+      .options =
+          [] {
+            std::vector<Preference::DropdownData::Option> options;
+            auto *appDb = ServiceRegistry::instance()->appDb();
+            const auto def = appDb ? appDb->terminalEmulator() : nullptr;
+            options.emplace_back(Preference::DropdownData::Option{
+                .title = def ? tr("%1 (System Default)").arg(def->displayName()) : tr("System Default"),
+                .value = QString::fromUtf8(DEFAULT_FILE_TERMINAL.data(),
+                                           static_cast<qsizetype>(DEFAULT_FILE_TERMINAL.size())),
+                .icon = def ? std::optional(def->iconUrl()) : std::nullopt,
+            });
+            if (appDb) {
+              const auto apps = appDb->list();
+              options.reserve(options.size() + apps.size());
+              for (const auto &app : apps) {
+                if (!app->displayable()) continue;
+                options.emplace_back(Preference::DropdownData::Option{
+                    .title = app->fullyQualifiedName(),
+                    .value = app->id(),
+                    .icon = app->iconUrl(),
+                });
+              }
+            }
+            return options;
+          },
   };
 #endif
 };

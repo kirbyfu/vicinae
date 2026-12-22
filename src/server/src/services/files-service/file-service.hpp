@@ -4,6 +4,8 @@
 #include "services/root-item-manager/visit-tracker.hpp"
 #include <filesystem>
 #include <memory>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -27,6 +29,7 @@ public:
   void recordAccess(const std::filesystem::path &path, std::string_view query = {});
 
   void preferencesChanged(const FilePreferences &preferences);
+  const std::optional<std::string> &preferredTerminal() const { return m_preferredTerminal; }
 
   FileService();
 
@@ -38,4 +41,5 @@ private:
   VisitTracker m_visits;
   std::unique_ptr<AbstractFileIndexer> m_indexer;
   std::unique_ptr<AbstractRecentFilesProvider> m_recentFiles;
+  std::optional<std::string> m_preferredTerminal;
 };

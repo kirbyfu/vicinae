@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <string_view>
 #include <vector>
 #include <glaze/core/common.hpp>
 #include <glaze/core/meta.hpp>
@@ -7,6 +8,8 @@
 #include "utils.hpp"
 
 #ifdef Q_OS_WIN
+inline constexpr std::string_view DEFAULT_FILE_TERMINAL = "default";
+
 enum class FileSearchBackend { Auto, WindowsSearch, Everything };
 
 template <> struct glz::meta<FileSearchBackend> {
@@ -24,5 +27,6 @@ struct FilePreferences {
 #elif defined(Q_OS_WIN)
   FileSearchBackend searchBackend = FileSearchBackend::Auto;
   std::string everythingInstance;
+  std::string terminal = std::string(DEFAULT_FILE_TERMINAL);
 #endif
 };

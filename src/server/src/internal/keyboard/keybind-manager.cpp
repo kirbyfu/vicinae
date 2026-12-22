@@ -156,6 +156,13 @@ static const std::unordered_map<Keybind, KeybindInfo> &keybindInfos() {
 		.description = QCoreApplication::translate("keybind-manager", "Runs the application with elevated privileges"),
 		.icon = BuiltinIcon::Shield01,
 		.dflt = Keyboard::Shortcut(Qt::Key_Return, Qt::ControlModifier | Qt::ShiftModifier)
+	}},
+	{Keybind::OpenTerminalHere, KeybindInfo{
+		.id = "action.open-terminal-here",
+		.name = QCoreApplication::translate("keybind-manager", "Open Terminal Here"),
+		.description = QCoreApplication::translate("keybind-manager", "Opens a terminal in the selected folder or the file's parent folder"),
+		.icon = BuiltinIcon::Terminal,
+		.dflt = Keyboard::Shortcut(Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier)
 	}}
 #endif
 	};

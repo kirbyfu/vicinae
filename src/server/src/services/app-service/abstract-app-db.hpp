@@ -298,6 +298,19 @@ public:
    */
   virtual bool openElevated(const std::filesystem::path &path) const { return false; }
 
+  /**
+   * Whether `openTerminalAt` is supported on this platform.
+   */
+  virtual bool canOpenTerminalAt() const { return false; }
+
+  /**
+   * Open an interactive terminal at `dir`, using `terminal` if provided or the system default terminal.
+   */
+  virtual bool openTerminalAt(const std::filesystem::path &dir,
+                              const AbstractApplication *terminal = nullptr) const {
+    return false;
+  }
+
 signals:
   // The provider detected an out-of-band change to installed apps (e.g. a package install).
   void changed();

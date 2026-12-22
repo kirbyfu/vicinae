@@ -1,4 +1,5 @@
 #include "win-app-database.hpp"
+#include "win-terminal-launch.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -326,30 +327,7 @@ QString fromHString(const winrt::hstring &s) {
   return QString::fromWCharArray(s.c_str(), static_cast<int>(s.size()));
 }
 
-std::wstring quoteArg(const QString &arg) {
-  const std::wstring w = arg.toStdWString();
-  if (!w.empty() && w.find_first_of(L" \t\"") == std::wstring::npos) return w;
-
-  // argv rules: backslashes are literal except before a quote
-  std::wstring out = L"\"";
-  size_t backslashes = 0;
-  for (const wchar_t c : w) {
-    if (c == L'\\') {
-      ++backslashes;
-      continue;
-    }
-    if (c == L'"') {
-      out.append(backslashes * 2 + 1, L'\\');
-    } else {
-      out.append(backslashes, L'\\');
-    }
-    backslashes = 0;
-    out += c;
-  }
-  out.append(backslashes * 2, L'\\');
-  out += L'"';
-  return out;
-}
+std::wstring quoteArg(const QString &arg) { return win_terminal::quoteArg(arg.toStdWString()); }
 
 std::wstring cmdEscape(const std::wstring &s) {
   std::wstring out;
@@ -1231,6 +1209,60 @@ bool WindowsAppDatabase::openElevated(const fs::path &path) const {
   const std::wstring params = L"/c " + cmdEscape(L"start \"\" " + quoteArg(toQString(path)));
   qInfo() << "Opening elevated" << toQString(path);
   return launchElevated(comspec.wstring(), params, dir, SW_HIDE);
+}
+
+bool WindowsAppDatabase::canOpenTerminalAt() const { return true; }
+
+bool WindowsAppDatabase::openTerminalAt(const fs::path &dir, const AbstractApplication *terminal) const {
+  if (dir.empty()) return false;
+
+  fs::path preferredDir = dir;
+  preferredDir.make_preferred();
+  const std::wstring dirStr = preferredDir.wstring();
+
+  AppPtr fallback;
+  const AbstractApplication *target = terminal;
+  if (!target) {
+    fallback = terminalEmulator();
+    target = fallback.get();
+  }
+  const auto *winApp = dynamic_cast<const WindowsApplication *>(target);
+  if (!winApp) return false;
+
+  ScopedCom com;
+
+  auto launchExe = [&](const std::wstring &exe) {
+    const std::wstring params = win_terminal::launchParamsForDir(exe, dirStr);
+    qInfo() << "Opening terminal" << QString::fromStdWString(exe) << "at" << toQString(preferredDir) << "args"
+            << QString::fromStdWString(params);
+    return shellExecuteOpen(exe, params.empty() ? nullptr : params.c_str(), dirStr.c_str());
+  };
+
+  auto launchWtIfAvailable = [&]() -> std::optional<bool> {
+    if (auto wt = searchExecutable(L"wt.exe")) return launchExe(wt->wstring());
+    return std::nullopt;
+  };
+
+  return match(
+      winApp->kind(), [&](const Win32ExeApp &exe) { return launchExe(exe.exe.wstring()); },
+      [&](const Win32ShortcutApp &shortcut) {
+        if (!shortcut.program.isEmpty()) return launchExe(shortcut.program.toStdWString());
+        if (win_terminal::isWindowsTerminalAumid(shortcut.aumid.toStdWString())) {
+          if (auto ok = launchWtIfAvailable()) return *ok;
+        }
+        qInfo() << "Opening terminal shortcut" << toQString(shortcut.shortcut) << "at"
+                << toQString(preferredDir);
+        return shellExecuteOpen(shortcut.shortcut.wstring(), nullptr, dirStr.c_str());
+      },
+      [&](const PackagedApp &packaged) {
+        if (win_terminal::isWindowsTerminalAumid(packaged.aumid.toStdWString())) {
+          if (auto ok = launchWtIfAvailable()) return *ok;
+        }
+        qInfo() << "Opening packaged terminal" << winApp->shellParsingName() << "at"
+                << toQString(preferredDir);
+        return shellExecuteOpen(winApp->shellParsingName().toStdWString(), nullptr, dirStr.c_str());
+      },
+      [&](const auto &) { return false; });
 }
 
 bool WindowsAppDatabase::openLocation(const AbstractApplication &app) const {

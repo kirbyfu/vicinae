@@ -1064,6 +1064,7 @@ elseif (WIN32)
 		src/ui/image/win-file-icon-loader.hpp
 		src/ui/image/win-file-icon-loader.cpp
 		src/services/app-service/windows/win-app.hpp
+		src/services/app-service/windows/win-terminal-launch.hpp
 		src/services/app-service/windows/win-app-database.hpp
 		src/services/app-service/windows/win-app-database.cpp
 		src/services/global-shortcuts/windows-global-shortcut-backend.hpp
@@ -1937,6 +1938,7 @@ if (BUILD_TESTS AND UNIX AND NOT APPLE)
 		src/services/files-service/windows/everything/everything-file-indexer.cpp
 		tests/everything-file-indexer.cpp
 		tests/file-category-filter.cpp
+		tests/win-terminal-launch.cpp
 		tests/pactl-audio-control.cpp
 		tests/fish-audio-transcript.cpp
 		tests/clipboard-mime.cpp

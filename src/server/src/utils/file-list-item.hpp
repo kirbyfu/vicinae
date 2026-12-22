@@ -106,6 +106,43 @@ private:
   std::filesystem::path m_path;
 };
 
+class OpenTerminalHereAction : public AbstractAction {
+  Q_DECLARE_TR_FUNCTIONS(OpenTerminalHereAction)
+
+public:
+  explicit OpenTerminalHereAction(std::filesystem::path path)
+      : AbstractAction(tr("Open Terminal Here"), ImageURL::builtin(BuiltinIcon::Terminal)),
+        m_path(std::move(path)) {
+    setShortcut(Keybind::OpenTerminalHere);
+  }
+
+  void execute(ApplicationContext *ctx) override {
+    auto *const appDb = ctx->services->appDb();
+    std::error_code ec;
+    const auto dir = std::filesystem::is_directory(m_path, ec) ? m_path : m_path.parent_path();
+
+    if (dir.empty() || !std::filesystem::is_directory(dir, ec)) {
+      ctx->services->toastService()->failure(tr("Failed to open terminal"));
+      return;
+    }
+
+    std::shared_ptr<AbstractApplication> terminal;
+    if (const auto &id = ctx->services->fileService()->preferredTerminal()) {
+      terminal = appDb->findById(QString::fromStdString(*id));
+    }
+
+    if (!appDb->openTerminalAt(dir, terminal.get())) {
+      ctx->services->toastService()->failure(tr("Failed to open terminal"));
+      return;
+    }
+
+    ctx->navigation->closeWindow();
+  }
+
+private:
+  std::filesystem::path m_path;
+};
+
 class RunExecutableAction : public AbstractAction {
   Q_DECLARE_TR_FUNCTIONS(RunExecutableAction)
 
@@ -185,6 +222,8 @@ inline std::unique_ptr<ActionPanelState> actionPanel(const std::filesystem::path
   if (appDb->canOpenElevated(path)) { section->addAction(new OpenElevatedAction(path)); }
 
   if (fileBrowser) { section->addAction(new RevealFileInFolderAction(path)); }
+
+  if (appDb->canOpenTerminalAt()) { section->addAction(new OpenTerminalHereAction(path)); }
 
   section->addAction(new OpenWithAction(QString::fromStdString(path.string())));
 

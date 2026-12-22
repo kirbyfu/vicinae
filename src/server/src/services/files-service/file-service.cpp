@@ -128,6 +128,13 @@ void FileService::recordAccess(const fs::path &path, std::string_view query) {
 }
 
 void FileService::preferencesChanged(const FilePreferences &preferences) {
+#ifdef Q_OS_WIN
+  if (preferences.terminal.empty() || preferences.terminal == DEFAULT_FILE_TERMINAL) {
+    m_preferredTerminal.reset();
+  } else {
+    m_preferredTerminal = preferences.terminal;
+  }
+#endif
   m_indexer->preferencesChanged(preferences);
 }
 
