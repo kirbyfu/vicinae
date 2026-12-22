@@ -127,6 +127,7 @@ SelectableDelegate {
                     ];
                 return [];
             }
+            defaultColor: root.selected ? root.appearance.selectedSecondaryText : root.hovered ? root.appearance.hoveredSecondaryText : Theme.textMuted
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             Layout.maximumWidth: implicitWidth

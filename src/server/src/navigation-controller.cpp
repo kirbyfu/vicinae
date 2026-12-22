@@ -21,6 +21,9 @@
 #include "ui/alert/alert.hpp"
 #include "ui/views/base-view.hpp"
 #include "utils/environment.hpp"
+#ifdef Q_OS_LINUX
+#include "utils/qt-wayland-utils.hpp"
+#endif
 
 NavigationController::NavigationController(ApplicationContext &ctx) : m_ctx(ctx) {
   qApp->installEventFilter(this);
@@ -390,17 +393,39 @@ void NavigationController::closeWindow(const CloseWindowOptions &settings) {
 
   PopToRootType type = settings.popToRootType;
 
+  bool consumedInstantDismiss = false;
+
   if (m_instantDismiss) {
     qDebug() << "Consumed instantDismiss flag";
     type = PopToRootType::Immediate;
     m_instantDismiss = false;
+    consumedInstantDismiss = true;
   }
 
   m_pendingPopToRoot = PendingPopToRoot{
       .type = type, .clearSearch = settings.clearRootSearch, .closedAt = std::chrono::system_clock::now()};
   m_windowOpened = false;
   emit windowVisiblityChanged(false);
+#ifdef Q_OS_LINUX
+  // the unmap must reach the compositor before a launched app can snapshot the screen, and the
+  // event loop may not get there first if the app is spawned right after this call returns
+  QtWaylandUtils::flushDisplay();
+#endif
   schedulePopToRootWhileClosed();
+
+  // Instant dismiss views (e.g. dmenu) are waiting on the view being popped to report back to their caller
+  // (see DMenuViewHost::beforePop). Normally the pending pop to root is only applied the next time the window
+  // is shown, so closing the window directly (escape with `close_window` behavior, close on focus loss...)
+  // would leave the caller hanging. Pop right away, deferred as we may be called from within the view itself.
+  if (consumedInstantDismiss) {
+    QMetaObject::invokeMethod(
+        this,
+        [this, clearSearch = settings.clearRootSearch]() {
+          if (m_windowOpened) return;
+          popToRoot({.clearSearch = clearSearch});
+        },
+        Qt::QueuedConnection);
+  }
 }
 
 void NavigationController::releaseSuspendedClose() {

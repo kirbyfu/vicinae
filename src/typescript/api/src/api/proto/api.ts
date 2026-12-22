@@ -296,6 +296,7 @@ export type BrowserTab = {
 	lastAccessed: number;
 	pinned: boolean;
 	audible: boolean;
+	muted: boolean;
 }
 
 export type AskOptions = {
@@ -329,6 +330,10 @@ class ApplicationService {
 
 	runInTerminal(opts: RunInTerminalPayload): Promise<boolean> {
 		return this.transport.request("Application/runInTerminal", { opts});	
+	}
+
+	trash(paths: string[]): Promise<void> {
+		return this.transport.request("Application/trash", { paths});	
 	}
 
 }
@@ -551,6 +556,22 @@ class BrowserExtensionService {
 
 	closeTab(browserId: string, tabId: number): Promise<void> {
 		return this.transport.request("BrowserExtension/closeTab", { browserId, tabId});	
+	}
+
+	setPinned(browserId: string, tabId: number, pinned: boolean): Promise<void> {
+		return this.transport.request("BrowserExtension/setPinned", { browserId, tabId, pinned});	
+	}
+
+	setMuted(browserId: string, tabId: number, muted: boolean): Promise<void> {
+		return this.transport.request("BrowserExtension/setMuted", { browserId, tabId, muted});	
+	}
+
+	bookmarkTab(browserId: string, tabId: number, title?: string, url?: string): Promise<void> {
+		return this.transport.request("BrowserExtension/bookmarkTab", { browserId, tabId, title, url});	
+	}
+
+	duplicateTab(browserId: string, tabId: number): Promise<void> {
+		return this.transport.request("BrowserExtension/duplicateTab", { browserId, tabId});	
 	}
 
 }

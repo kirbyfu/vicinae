@@ -18,7 +18,6 @@ export {
 	environment,
 	Form,
 	Grid,
-	getPreferenceValues,
 	getSelectedText,
 	Icon,
 	Image,
@@ -46,6 +45,7 @@ export { Clipboard } from "./clipboard.js";
 export { BrowserExtension } from "./browser.js";
 export { Action } from "./components/action.js";
 export { ActionPanel } from "./components/action-panel.js";
+export { getPreferenceValues } from "./preference.js";
 export * from "./legacy.js";
 export {
 	captureException,
