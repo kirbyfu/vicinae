@@ -62,9 +62,11 @@ std::optional<fs::path> envPath(const wchar_t *name) {
 }
 
 std::wstring expandEnv(const std::wstring &s) {
-  wchar_t buf[1024] = {};
-  const DWORD n = ExpandEnvironmentStringsW(s.c_str(), buf, 1024);
-  return (n > 0 && n <= 1024) ? std::wstring(buf, n - 1) : s;
+  std::wstring out(ExpandEnvironmentStringsW(s.c_str(), nullptr, 0), L'\0');
+  const DWORD n = ExpandEnvironmentStringsW(s.c_str(), out.data(), static_cast<DWORD>(out.size()));
+  if (n == 0 || n > out.size()) return s;
+  out.resize(n - 1);
+  return out;
 }
 
 std::optional<fs::path> knownFolder(REFKNOWNFOLDERID id) {
@@ -89,7 +91,14 @@ struct ShortcutInfo {
   QString workingDirectory;
   QString aumid;
   bool runAsAdmin = false; // the shortcut's Advanced > "Run as administrator" checkbox
+  int showCmd = SW_SHOWNORMAL;
+  // starting the target with these arguments does the same as opening the .lnk, as far as the link data tells
+  bool describesLaunch = false;
 };
+
+// Set on shortcuts that do more than start their target: MSI-advertised ones, which may have to install it
+// first, and those with a compatibility layer or a separate VDM.
+constexpr DWORD LINK_ONLY_FLAGS = SLDF_HAS_DARWINID | SLDF_RUN_WITH_SHIMLAYER | SLDF_RUN_IN_SEPARATE;
 
 // Reads the stored link data without IShellLink::Resolve, which can block on the network.
 ShortcutInfo readShortcutInfo(const fs::path &lnk) {
@@ -106,6 +115,7 @@ ShortcutInfo readShortcutInfo(const fs::path &lnk) {
   wchar_t buf[MAX_PATH] = {};
   WIN32_FIND_DATAW find = {};
   if (SUCCEEDED(link->GetPath(buf, MAX_PATH, &find, 0)) && buf[0] != L'\0') { info.target = fs::path(buf); }
+  const bool hasTargetPath = info.target.has_value();
 
   if (!info.target) {
     PIDLIST_ABSOLUTE pidl = nullptr;
@@ -148,6 +158,17 @@ ShortcutInfo readShortcutInfo(const fs::path &lnk) {
   DWORD flags = 0;
   if (SUCCEEDED(link.As(&dataList)) && SUCCEEDED(dataList->GetFlags(&flags))) {
     info.runAsAdmin = (flags & SLDF_RUNAS_USER) != 0;
+
+    if (int show = 0; SUCCEEDED(link->GetShowCmd(&show)) && show != 0) info.showCmd = show;
+    WORD hotkey = 0; // the shell hands it to the window it opens
+    link->GetHotkey(&hotkey);
+
+    // a string that fills its buffer may have been cut
+    const bool complete =
+        wcslen(buf) < MAX_PATH - 1 && wcslen(args) < std::size(args) - 1 && wcslen(dir) < MAX_PATH - 1;
+    // windows opened through a shortcut inherit its AUMID
+    info.describesLaunch = hasTargetPath && complete && info.aumid.isEmpty() && hotkey == 0 &&
+                           !info.runAsAdmin && (flags & LINK_ONLY_FLAGS) == 0;
   }
 
   return info;
@@ -306,9 +327,44 @@ std::vector<fs::path> enumerateAppPaths() {
 }
 
 bool shellExecuteOpen(const std::wstring &target, const wchar_t *params = nullptr,
-                      const wchar_t *workdir = nullptr) {
-  const HINSTANCE ret = ShellExecuteW(nullptr, L"open", target.c_str(), params, workdir, SW_SHOWNORMAL);
+                      const wchar_t *workdir = nullptr, int show = SW_SHOWNORMAL) {
+  const HINSTANCE ret = ShellExecuteW(nullptr, L"open", target.c_str(), params, workdir, show);
   return reinterpret_cast<INT_PTR>(ret) > 32;
+}
+
+// Consoles take their title, font and colors from the shortcut they were started with.
+bool isWindowedProgram(const fs::path &exe) {
+  const DWORD_PTR type = SHGetFileInfoW(exe.c_str(), 0, nullptr, 0, SHGFI_EXETYPE);
+  return HIWORD(type) != 0;
+}
+
+// Whether the shortcut's target can be started in place of the .lnk. Opening the .lnk loads every context
+// menu handler registered for shortcuts into this process, which can take hundreds of milliseconds.
+bool canLaunchTarget(const ShortcutInfo &info) {
+  if (!info.describesLaunch || lowerExtension(*info.target) != L".exe") return false;
+
+  std::error_code ec;
+  // checking a network path that is offline would block; a missing target is left to the shell to search for
+  auto onNetwork = [](const fs::path &path) { return PathIsNetworkPathW(path.c_str()) != FALSE; };
+  if (onNetwork(*info.target) || !fs::is_regular_file(*info.target, ec)) return false;
+  if (const fs::path dir(info.workingDirectory.toStdWString());
+      !dir.empty() && (onNetwork(dir) || !fs::is_directory(dir, ec))) {
+    return false;
+  }
+  return isWindowedProgram(*info.target);
+}
+
+bool openShortcut(const fs::path &lnk, const ShortcutInfo &info) {
+  if (!canLaunchTarget(info)) {
+    qInfo() << "Launching" << toQString(lnk);
+    return shellExecuteOpen(lnk.wstring());
+  }
+
+  const std::wstring args = expandEnv(info.arguments.toStdWString()); // the shell does this for a .lnk only
+  const std::wstring workdir = info.workingDirectory.toStdWString();
+  qInfo() << "Launching" << toQString(*info.target) << "args" << info.arguments << "from" << toQString(lnk);
+  return shellExecuteOpen(info.target->wstring(), args.empty() ? nullptr : args.c_str(),
+                          workdir.empty() ? nullptr : workdir.c_str(), info.showCmd);
 }
 
 bool launchElevated(const std::wstring &target, const std::wstring &params, const std::wstring &workdir,
@@ -649,6 +705,25 @@ std::optional<DirectoryHandler> defaultDirectoryHandler() {
     if (auto exe = defaultHandlerExe(assoc)) return DirectoryHandler{std::move(*exe), assoc};
   }
   return std::nullopt;
+}
+
+bool explorerIsDefault() {
+  const auto handler = defaultDirectoryHandler();
+  return !handler || isExplorer(handler->exe);
+}
+
+// Network locations are left out: checking or opening one that is offline would block the caller.
+bool isLocalDirectory(const QString &target) {
+  const fs::path path(target.toStdWString());
+  std::error_code ec;
+  return path.is_absolute() && !PathIsNetworkPathW(path.c_str()) && fs::is_directory(path, ec);
+}
+
+bool shellOpenDirectory(const QString &target) {
+  fs::path dir(target.toStdWString());
+  dir.make_preferred();
+  dir /= L""; // the trailing separator keeps "C:\foo" from opening a C:\foo.exe next to it
+  return shellExecuteOpen(dir.wstring());
 }
 
 } // namespace
@@ -1036,6 +1111,17 @@ bool WindowsAppDatabase::launch(const AbstractApplication &app, const std::vecto
 
   ScopedCom com;
 
+  // handing a folder to the running Explorer is much faster than going through a new explorer.exe
+  if (const auto explorer = explorerPath();
+      explorer && !args.empty() && winApp->id() == appId(Win32ExeApp{*explorer}) && explorerIsDefault() &&
+      std::ranges::all_of(args, isLocalDirectory)) {
+    qInfo() << "Shell-opening folders" << args;
+    bool ok = true;
+    for (const auto &dir : args)
+      ok = shellOpenDirectory(dir) && ok;
+    return ok;
+  }
+
   return match(
       winApp->kind(),
       // only way to open a target whose default handler is a UWP app with no exe
@@ -1044,9 +1130,14 @@ bool WindowsAppDatabase::launch(const AbstractApplication &app, const std::vecto
         bool ok = true;
         for (const auto &target : args) {
           const fs::path path(target.toStdWString());
-          if (lowerExtension(path) == L".lnk" && readShortcutInfo(path).runAsAdmin) {
-            qInfo() << "Shell-opening elevated (shortcut asks for it)" << target;
-            ok = launchElevated(path.wstring(), {}, {}) && ok;
+          if (lowerExtension(path) == L".lnk") {
+            const ShortcutInfo info = readShortcutInfo(path);
+            if (info.runAsAdmin) {
+              qInfo() << "Shell-opening elevated (shortcut asks for it)" << target;
+              ok = launchElevated(path.wstring(), {}, {}) && ok;
+            } else {
+              ok = openShortcut(path, info) && ok;
+            }
             continue;
           }
           qInfo() << "Shell-opening" << target;
@@ -1111,6 +1202,12 @@ bool WindowsAppDatabase::launch(const AbstractApplication &app, const std::vecto
         if (elevate) {
           qInfo() << "Launching elevated" << toQString(shortcut.shortcut);
           return launchElevated(shortcut.shortcut.wstring(), {}, {});
+        }
+        if (args.empty() && lowerExtension(shortcut.shortcut) == L".lnk") {
+          // read again: an update may have changed the shortcut since the last scan
+          if (openShortcut(shortcut.shortcut, readShortcutInfo(shortcut.shortcut))) return true;
+          qWarning() << "Failed to launch" << winApp->displayName();
+          return false;
         }
         const std::wstring params = joinArgs(args);
         qInfo() << "Launching" << toQString(shortcut.shortcut) << "args" << QString::fromStdWString(params);
@@ -1340,7 +1437,7 @@ bool WindowsAppDatabase::showInFileBrowser(const fs::path &path, bool select) co
   ScopedCom com;
 
   if (reveal) {
-    if (auto handler = defaultDirectoryHandler(); !handler || isExplorer(handler->exe)) {
+    if (explorerIsDefault()) {
       const std::wstring params = L"/select,\"" + target.wstring() + L"\"";
       return shellExecuteOpen(L"explorer.exe", params.c_str());
     }

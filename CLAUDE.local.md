@@ -155,7 +155,18 @@ Machine-specific settings go in `build-local.env.bat` (gitignored, see `build-lo
    show up. `Index::searchFolders` runs after the name search and only if that left room (`Tier::FolderWords`, below
    word matches in the name); `matchPath` ranks them. Own index only, not Everything. About 15-25 ms for 6.9M entries.
 
-Patches 1–4 had no matching upstream PR/issue as of 2026-10-07; 5–24 weren't checked. Once upstream ships a patch's
+25. `fix(windows): launch shortcut targets and folders directly`
+   A `.lnk` that only starts a windowed `.exe` is launched through its target, with its arguments (environment variables
+   expanded, as the shell does), working directory and window state, re-read at launch (`openShortcut`). It still goes
+   through the `.lnk` when that would change something: elevated, MSI-advertised, own AUMID, hotkey, compatibility
+   layer, console programs (title, font and colors come from the `.lnk`), missing or network target or working
+   directory, strings that fill the read buffers. Local folders opened with Explorer, when it is the default file
+   manager, are shell-opened instead of starting `explorer.exe <path>`. Why: opening a `.lnk` loads every context menu
+   handler for shortcuts into the server (NVIDIA's and Google Drive's took 400 ms or more), and a new `explorer.exe`
+   took about 1.1 s to show the folder against 0.5 s. Shortcuts with an AUMID are still slow. Good upstream PR
+   candidate.
+
+Patches 1–4 had no matching upstream PR/issue as of 2026-10-07; 5–25 weren't checked. Once upstream ships a patch's
 change, the merge usually absorbs it; if upstream solved it differently, `git revert` the patch and remove its entry
 here.
 
