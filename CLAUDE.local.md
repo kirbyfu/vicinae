@@ -9,15 +9,16 @@ Machine-specific settings go in `build-local.env.bat` (gitignored, see `build-lo
 
 ## Remotes and branches
 
-- `origin`: upstream `vicinaehq/vicinae`. `fork`: the user's public GitHub fork.
-- `main` tracks `origin/main`. `patched` is `main` plus the patches below and the local build setup (these notes,
+- `origin`: the user's public GitHub fork. `upstream`: `vicinaehq/vicinae`. Check `git remote -v` before updating:
+  other checkouts may still use the old names (`origin` for upstream, `fork` for the fork).
+- `main` tracks `upstream/main`. `patched` is `main` plus the patches below and the local build setup (these notes,
   `build-local.bat`, `mise.local.toml`). It's the branch that gets built and installed.
 - Upstream is merged into `patched`, never rebased onto (the user's choice as of 2026-10-17: one conflict pass against
   the final code, and existing commits keep their behavior). Don't rewrite `patched` history or force-push it.
 - New patches go on top of `patched` as their own commit. Up to 2026-10-17 the patches were kept as a linear stack,
   one commit each, with `chore: local Windows build setup` last; history after that includes merge commits.
-- `git diff origin/main..patched` shows the full local delta (two dots). To send something upstream, build a clean
-  branch from `origin/main` based on that diff, leaving out the build setup files. Patch 7 depends on patch 2.
+- `git diff upstream/main..patched` shows the full local delta (two dots). To send something upstream, build a clean
+  branch from `upstream/main` based on that diff, leaving out the build setup files. Patch 7 depends on patch 2.
 
 ## Patches
 
@@ -173,15 +174,16 @@ here.
 ## Update workflow
 
 ```
-git fetch origin
+git remote -v                     # origin = the fork, upstream = vicinaehq/vicinae
+git fetch upstream
 git checkout patched
-git merge origin/main             # resolve conflicts keeping the intent above
+git merge upstream/main           # resolve conflicts keeping the intent above
 build-local.bat build             # run `build-local.bat configure` first if CMake files changed or the build dir is gone
 build-local.bat installer         # -> build-relwithdebinfo\vicinae-x64-setup.exe
-git push fork patched
+git push origin patched
 ```
 
-Also fast-forward `main` to `origin/main` (`git branch -f main origin/main` while on `patched`).
+Also fast-forward `main` to `upstream/main` (`git branch -f main upstream/main` while on `patched`).
 
 Format changed C++ with clang-format 23.1.0 (CI's pinned version): `pip install --target <dir> clang-format==23.1.0`,
 then run `<dir>\clang_format\data\bin\clang-format.exe` (the `<dir>\bin\clang-format.exe` wrapper fails without the
