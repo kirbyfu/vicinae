@@ -167,7 +167,19 @@ Machine-specific settings go in `build-local.env.bat` (gitignored, see `build-lo
    took about 1.1 s to show the folder against 0.5 s. Shortcuts with an AUMID are still slow. Good upstream PR
    candidate.
 
-Patches 1–4 had no matching upstream PR/issue as of 2026-10-07; 5–25 weren't checked. Once upstream ships a patch's
+26. `feat(windows): add a setting to run as administrator`
+   "Run as administrator" in the General settings, so the hotkey also works while an elevated window is focused (UIPI
+   keeps those keys from an unelevated hook). The setting is a scheduled task without a trigger ("Vicinae as
+   administrator (user)", `services/elevation/windows`): a server started normally runs it and exits, so login, Start
+   Menu and installer launches all end up elevated without an UAC prompt. An elevated server must never start programs
+   itself: everything goes through `vicinae::win::shellOpen` (Explorer's `IShellDispatch2::ShellExecute`), and "open
+   with" handlers and packaged apps through an unelevated `vicinae-server.exe {"openWith":...}`, because Store Notepad
+   and Paint inherited the elevation. After every merge check `git grep -nE "ShellExecute|startDetached"` for new direct
+   launches. The IPC pipe uses `UserAccessOption` so the unelevated CLI and deeplinks can reach it; the installer asks
+   the server to quit through it (Restart Manager can't close an elevated one) and the uninstaller removes the task.
+   Extensions and scripts do run elevated, and so do Control Panel tasks (launched by PIDL).
+
+Patches 1–4 had no matching upstream PR/issue as of 2026-10-07; 5–26 weren't checked. Once upstream ships a patch's
 change, the merge usually absorbs it; if upstream solved it differently, `git revert` the patch and remove its entry
 here.
 

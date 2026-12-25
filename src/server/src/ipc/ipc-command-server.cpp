@@ -566,6 +566,12 @@ bool IpcCommandServer::start(const std::string &name) {
   if (std::filesystem::exists(name)) { std::filesystem::remove(name); }
 #endif
 
+#ifdef _WIN32
+  // The default pipe of an elevated server only lets administrators write to it: grant the user instead, so
+  // the CLI, deeplinks and the browser extension, which aren't elevated, still reach it.
+  m_server.setSocketOptions(QLocalServer::UserAccessOption);
+#endif
+
   if (!m_server.listen(QString::fromStdString(name))) {
     qDebug() << "CommandServer failed to listen" << m_server.errorString();
     return false;

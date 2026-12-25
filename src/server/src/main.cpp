@@ -29,5 +29,9 @@ int main(int argc, char **argv) {
     }
   }
 
+#ifdef _WIN32
+  if (opts.openWith) return vicinae::win::handleOpenWith(*opts.openWith) ? 0 : 1;
+#endif
+
   return startServer(opts);
 }

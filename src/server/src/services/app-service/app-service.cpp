@@ -6,6 +6,8 @@
 #include "services/app-service/macos/mac-app-database.hpp"
 #elif defined(Q_OS_WIN)
 #include "services/app-service/windows/win-app-database.hpp"
+#include "services/app-service/windows/win-terminal-launch.hpp"
+#include "services/elevation/windows/win-elevation.hpp"
 #else
 #include "services/app-service/xdg/xdg-app-database.hpp"
 #endif
@@ -49,6 +51,17 @@ std::shared_ptr<AbstractApplication> AppService::terminalEmulator() const {
 
 bool AppService::launchRaw(const std::vector<QString> &args) {
   if (args.empty()) { return false; }
+
+#ifdef Q_OS_WIN
+  if (vicinae::win::isElevatedOverDesktop()) {
+    std::wstring params;
+    for (const auto &arg : args | std::views::drop(1)) {
+      if (!params.empty()) params += L' ';
+      params += win_terminal::quoteArg(arg.toStdWString());
+    }
+    return vicinae::win::shellOpen(args.front().toStdWString(), params.c_str());
+  }
+#endif
 
   QProcess process;
   const QString &prog = args.at(0);

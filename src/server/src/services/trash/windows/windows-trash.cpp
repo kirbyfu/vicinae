@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <shellapi.h>
+#include "services/elevation/windows/win-elevation.hpp"
 #include "services/trash/windows/windows-trash.hpp"
 #include "utils/scoped-com.hpp"
 
@@ -16,12 +17,4 @@ bool WindowsTrash::empty() const {
       SHEmptyRecycleBinW(nullptr, nullptr, SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND));
 }
 
-bool WindowsTrash::open() const {
-  SHELLEXECUTEINFOW info{
-      .cbSize = sizeof(SHELLEXECUTEINFOW),
-      .lpVerb = L"open",
-      .lpFile = L"shell:RecycleBinFolder",
-      .nShow = SW_SHOWNORMAL,
-  };
-  return ShellExecuteExW(&info) == TRUE;
-}
+bool WindowsTrash::open() const { return vicinae::win::shellOpen(L"shell:RecycleBinFolder"); }

@@ -52,10 +52,14 @@ class GeneralSettingsModel : public QObject {
   Q_PROPERTY(QVariant currentIconTheme READ currentIconTheme NOTIFY configChanged)
   Q_PROPERTY(QVariant currentFaviconService READ currentFaviconService NOTIFY configChanged)
   Q_PROPERTY(QVariant currentKeybindingScheme READ currentKeybindingScheme NOTIFY configChanged)
+  Q_PROPERTY(bool runAsAdminSupported READ runAsAdminSupported CONSTANT)
+  Q_PROPERTY(bool runAsAdmin READ runAsAdmin NOTIFY runAsAdminChanged)
+  Q_PROPERTY(bool runAsAdminBusy READ runAsAdminBusy NOTIFY runAsAdminChanged)
   Q_PROPERTY(QString toggleShortcut READ toggleShortcut WRITE setToggleShortcut NOTIFY configChanged)
 
 signals:
   void configChanged();
+  void runAsAdminChanged();
 
 public:
   explicit GeneralSettingsModel(QObject *parent = nullptr);
@@ -131,6 +135,11 @@ public:
   Q_INVOKABLE void selectLanguage(const QString &id);
   Q_INVOKABLE void selectPopToRoot(const QString &id);
 
+  bool runAsAdminSupported() const;
+  bool runAsAdmin() const { return m_runAsAdmin; }
+  bool runAsAdminBusy() const { return m_runAsAdminBusy; }
+  Q_INVOKABLE void setRunAsAdmin(bool enabled);
+
   QString toggleShortcut() const;
   void setToggleShortcut(const QString &shortcut);
 
@@ -157,5 +166,7 @@ private:
   CompletionModel m_languageModel{this};
   CompletionModel m_popToRootModel{this};
   QVariantList m_themeItems;
+  bool m_runAsAdmin = false;
+  bool m_runAsAdminBusy = false;
   QVariantList m_iconThemeItems;
 };

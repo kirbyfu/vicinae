@@ -10,6 +10,10 @@
 #ifdef Q_OS_LINUX
 #include "internal/icon-theme-db/icon-theme-db.hpp"
 #endif
+#ifdef Q_OS_WIN
+#include "services/elevation/windows/win-elevation.hpp"
+#include <QtConcurrent/QtConcurrentRun>
+#endif
 #include <array>
 #include <QDirIterator>
 #include <QGuiApplication>
@@ -24,6 +28,9 @@ GeneralSettingsModel::GeneralSettingsModel(QObject *parent) : QObject(parent) {
   m_languageModel.setSections(languageItems());
   m_popToRootModel.setSections(popToRootItems());
   refreshDynamicModels();
+#ifdef Q_OS_WIN
+  m_runAsAdmin = runAsAdminSupported() && vicinae::win::adminTaskEnabled();
+#endif
 
   connect(ServiceRegistry::instance()->config(), &config::Manager::configChanged, this, [this]() {
     refreshDynamicModels();
@@ -410,4 +417,30 @@ QString GeneralSettingsModel::toggleShortcut() const {
 void GeneralSettingsModel::setToggleShortcut(const QString &shortcut) {
   cfgManager().mergeWithUser(
       {.globalShortcuts = config::Partial<config::GlobalShortcuts>{.toggle = shortcut.toStdString()}});
+}
+
+bool GeneralSettingsModel::runAsAdminSupported() const {
+#ifdef Q_OS_WIN
+  return vicinae::win::canSwitchElevation();
+#else
+  return false;
+#endif
+}
+
+void GeneralSettingsModel::setRunAsAdmin([[maybe_unused]] bool enabled) {
+#ifdef Q_OS_WIN
+  if (m_runAsAdminBusy) return;
+  m_runAsAdminBusy = true;
+  emit runAsAdminChanged();
+
+  // waits for the UAC prompt
+  QtConcurrent::run([enabled] {
+    vicinae::win::setAdminTaskEnabled(enabled);
+    return vicinae::win::adminTaskEnabled();
+  }).then(this, [this](bool active) {
+    m_runAsAdmin = active;
+    m_runAsAdminBusy = false;
+    emit runAsAdminChanged();
+  });
+#endif
 }

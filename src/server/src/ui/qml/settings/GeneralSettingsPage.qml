@@ -54,6 +54,17 @@ Flickable {
             }
 
             SettingsRow {
+                visible: root.model.runAsAdminSupported
+                label: qsTr("Run as administrator")
+                description: qsTr("Makes the hotkey work while a program running as administrator is focused. Apps still open without administrator rights, but extensions and scripts get them. Takes effect the next time Vicinae starts.")
+                SettingsToggle {
+                    enabled: !root.model.runAsAdminBusy
+                    checked: root.model.runAsAdmin
+                    onToggled: checked => root.model.setRunAsAdmin(checked)
+                }
+            }
+
+            SettingsRow {
                 label: qsTr("Close on focus loss")
                 // on Windows we always do that.
                 visible: Qt.platform.os != "windows"

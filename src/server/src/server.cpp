@@ -147,7 +147,10 @@
 
 #ifdef Q_OS_WIN
 #include "services/desktop-notification/windows/windows-notification-client.hpp"
+#include "services/elevation/windows/win-elevation.hpp"
 #include "services/url-scheme/win-url-scheme-registrar.hpp"
+#include <QDesktopServices>
+#include <QDir>
 #endif
 
 #ifdef AUTO_ENABLE_AUTOSTART
@@ -176,6 +179,19 @@ protected:
 
 private:
   ApplicationContext &m_ctx;
+};
+#endif
+
+#ifdef Q_OS_WIN
+class DesktopUrlOpener : public QObject {
+  Q_OBJECT
+
+public slots:
+  void open(const QUrl &url) {
+    const QString target =
+        url.isLocalFile() ? QDir::toNativeSeparators(url.toLocalFile()) : url.toString(QUrl::FullyEncoded);
+    vicinae::win::shellOpen(target.toStdWString());
+  }
 };
 #endif
 
@@ -238,6 +254,13 @@ int startServer(const ServerLaunchOptions &launchOpts) {
   }
 
 #ifdef Q_OS_WIN
+  // the task can't pass launch options on
+  const bool defaultLaunch = !launchOpts.open && !launchOpts.noExtensionRuntime && launchOpts.config.empty();
+  if (defaultLaunch && !vicinae::win::isElevatedOverDesktop() && vicinae::win::runAdminTask()) {
+    qInfo() << "Handing over to a server running as administrator";
+    return 0;
+  }
+
   vicinae::win::registerUrlSchemes();
 #endif
 
@@ -275,6 +298,12 @@ int startServer(const ServerLaunchOptions &launchOpts) {
   Omnicast::ensureDirectories();
 
 #ifdef Q_OS_WIN
+  // links opened by Qt itself (Qt.openUrlExternally) must not start the browser as administrator
+  if (vicinae::win::isElevatedOverDesktop()) {
+    static DesktopUrlOpener opener;
+    for (const auto *scheme : {"http", "https", "mailto", "file"})
+      QDesktopServices::setUrlHandler(QString::fromLatin1(scheme), &opener, "open");
+  }
   WindowsNotificationClient::registerAppIdentity();
 #endif
 
@@ -742,3 +771,7 @@ int startServer(const ServerLaunchOptions &launchOpts) {
   ctx.services->extensionManager()->stop();
   return ret;
 }
+
+#ifdef Q_OS_WIN
+#include "server.moc" // DesktopUrlOpener
+#endif

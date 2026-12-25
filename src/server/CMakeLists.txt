@@ -1066,6 +1066,7 @@ elseif (WIN32)
 		src/ui/image/win-file-icon-loader.cpp
 		src/services/app-service/windows/win-app.hpp
 		src/services/app-service/windows/win-terminal-launch.hpp
+		src/services/app-service/windows/win-open-with.hpp
 		src/services/app-service/windows/win-app-database.hpp
 		src/services/app-service/windows/win-app-database.cpp
 		src/services/global-shortcuts/windows-global-shortcut-backend.hpp
@@ -1115,6 +1116,8 @@ elseif (WIN32)
 		src/root-search/windows-settings/windows-settings-root-provider.cpp
 		src/root-search/control-panel/control-panel-root-provider.hpp
 		src/root-search/control-panel/control-panel-root-provider.cpp
+		src/services/elevation/windows/win-elevation.hpp
+		src/services/elevation/windows/win-elevation.cpp
 		src/services/url-scheme/win-url-scheme-registrar.hpp
 		src/services/url-scheme/win-url-scheme-registrar.cpp
 		src/services/desktop-notification/windows/windows-notification-client.hpp
@@ -1134,7 +1137,7 @@ elseif (WIN32)
 		src/services/update/windows-update-installer.hpp
 		src/services/update/windows-update-installer.cpp
 	)
-	list(APPEND LIBS shell32 ole32 shlwapi user32 gdi32 advapi32 version windowsapp dwmapi comctl32 uuid uiautomationcore powrprof everything-sdk3 wintrust crypt32)
+	list(APPEND LIBS shell32 ole32 oleaut32 taskschd shlwapi user32 gdi32 advapi32 version windowsapp dwmapi comctl32 uuid uiautomationcore powrprof everything-sdk3 wintrust crypt32)
 	add_compile_definitions(VICINAE_BUNDLE_ID="${VICINAE_BUNDLE_ID}")
 else()
 	list(APPEND SRCS

@@ -1,3 +1,4 @@
+#include "services/elevation/windows/win-elevation.hpp"
 #include "root-search/windows-settings/windows-settings-root-provider.hpp"
 #include "actions/root-search-actions.hpp"
 #include "actions/clipboard-actions.hpp"
@@ -140,9 +141,7 @@ public:
 
   void execute(ApplicationContext *ctx) override {
     const std::wstring target = m_target.toStdWString();
-    const HINSTANCE ret = ShellExecuteW(nullptr, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-
-    if (reinterpret_cast<INT_PTR>(ret) <= 32) {
+    if (!vicinae::win::shellOpen(target)) {
       ctx->services->toastService()->failure(
           QCoreApplication::translate("OpenWindowsSettingAction", "Failed to open settings"));
       return;

@@ -25,8 +25,11 @@
 #include <winrt/Windows.ApplicationModel.h>
 #include <winrt/Windows.ApplicationModel.Core.h>
 
+#include "services/elevation/windows/win-elevation.hpp"
+#include "server.hpp"
 #include "utils/scoped-com.hpp"
 
+#include <glaze/glaze.hpp>
 #include <QDebug>
 #include <QFileInfo>
 #include <QMimeDatabase>
@@ -36,6 +39,7 @@
 #include <chrono>
 #include <map>
 #include <mutex>
+#include <ranges>
 #include <string>
 
 namespace fs = std::filesystem;
@@ -328,8 +332,7 @@ std::vector<fs::path> enumerateAppPaths() {
 
 bool shellExecuteOpen(const std::wstring &target, const wchar_t *params = nullptr,
                       const wchar_t *workdir = nullptr, int show = SW_SHOWNORMAL) {
-  const HINSTANCE ret = ShellExecuteW(nullptr, L"open", target.c_str(), params, workdir, show);
-  return reinterpret_cast<INT_PTR>(ret) > 32;
+  return vicinae::win::shellOpen(target, params, workdir, show);
 }
 
 // Consoles take their title, font and colors from the shortcut they were started with.
@@ -668,6 +671,21 @@ bool activatePackaged(const std::wstring &aumid, const std::vector<QString> &fil
   return ok;
 }
 
+std::vector<std::string> toStdStrings(const std::vector<QString> &strings) {
+  return strings | std::views::transform(&QString::toStdString) | std::ranges::to<std::vector>();
+}
+
+// Handlers and packaged apps started by an elevated process are elevated too. Explorer starts this
+// executable with the user's rights to make the request instead.
+bool openWith(const vicinae::win::OpenWithRequest &request) {
+  if (!vicinae::win::isElevatedOverDesktop()) return vicinae::win::handleOpenWith(request);
+
+  std::string json;
+  if (glz::write_json(ServerLaunchOptions{.openWith = request}, json)) return false;
+  const std::wstring params = win_terminal::quoteArg(QString::fromStdString(json).toStdWString());
+  return vicinae::win::shellOpen(vicinae::win::modulePath(), params.c_str());
+}
+
 bool defaultTerminalIsConhost() {
   wchar_t buf[64] = {};
   DWORD cb = sizeof(buf);
@@ -727,6 +745,19 @@ bool shellOpenDirectory(const QString &target) {
 }
 
 } // namespace
+
+bool vicinae::win::handleOpenWith(const OpenWithRequest &request) {
+  ScopedCom com;
+  auto toQStrings = [](const std::vector<std::string> &strings) {
+    return strings | std::views::transform(&QString::fromStdString) | std::ranges::to<std::vector>();
+  };
+  if (!request.aumid.empty()) {
+    return activatePackaged(QString::fromStdString(request.aumid).toStdWString(), toQStrings(request.files),
+                            toQStrings(request.uris));
+  }
+  return invokeAssocHandler(QString::fromStdString(request.extension).toStdWString(),
+                            QString::fromStdString(request.handler), toQStrings(request.files));
+}
 
 struct UwpPackageWatcher {
   winrt::Windows::ApplicationModel::PackageCatalog catalog{nullptr};
@@ -1161,7 +1192,9 @@ bool WindowsAppDatabase::launch(const AbstractApplication &app, const std::vecto
           (assoc && assoc->kind == AssocKind::Protocol ? uris : files).emplace_back(arg);
         }
         qInfo() << "Activating packaged app" << packaged.aumid << "files" << files << "uris" << uris;
-        return activatePackaged(packaged.aumid.toStdWString(), files, uris);
+        return openWith({.aumid = packaged.aumid.toStdString(),
+                         .files = toStdStrings(files),
+                         .uris = toStdStrings(uris)});
       },
       [&](const Win32ExeApp &exe) {
         const QString exeStr = toQString(exe.exe);
@@ -1170,7 +1203,9 @@ bool WindowsAppDatabase::launch(const AbstractApplication &app, const std::vecto
           return launchElevated(exe.exe.wstring(), joinArgs(args), {});
         }
         if (!args.empty() && !exe.openerExtension.isEmpty() &&
-            invokeAssocHandler(exe.openerExtension.toStdWString(), exeStr, args)) {
+            openWith({.extension = exe.openerExtension.toStdString(),
+                      .handler = exeStr.toStdString(),
+                      .files = toStdStrings(args)})) {
           qInfo() << "Invoked assoc handler" << exeStr << "with" << args;
           return true;
         }
@@ -1246,9 +1281,7 @@ bool WindowsAppDatabase::launchTerminalCommand(const std::vector<QString> &cmdli
   const std::wstring workdir = opts.workingDirectory ? opts.workingDirectory->toStdWString() : std::wstring();
 
   ScopedCom com;
-  const HINSTANCE ret = ShellExecuteW(nullptr, L"open", comspec.c_str(), params.c_str(),
-                                      workdir.empty() ? nullptr : workdir.c_str(), SW_SHOWNORMAL);
-  return reinterpret_cast<INT_PTR>(ret) > 32;
+  return shellExecuteOpen(comspec.wstring(), params.c_str(), workdir.empty() ? nullptr : workdir.c_str());
 }
 
 // prefers the scanned app for the same executable, like the XDG provider
