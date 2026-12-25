@@ -14,14 +14,18 @@ constexpr std::uint32_t NEWEST = std::numeric_limits<std::uint32_t>::max();
 constexpr std::size_t MIN_TYPO_WORD = 4;
 constexpr std::size_t MAX_TYPO_WORD = 63;
 
+constexpr unsigned TIER_SHIFT = 44;
+constexpr unsigned DISTANCE_SHIFT = 52;
+
 /// Smaller is better: tier, then shorter names, then newer files. Remaining ties go to the lower FRN.
+/// QueryPlan::distance goes above the tier.
 constexpr std::uint64_t rankKey(Tier tier, std::size_t length, std::uint32_t mtime) {
   const auto capped = std::min<std::size_t>(length, 0xFFF);
-  return (static_cast<std::uint64_t>(tier) << 44) | (static_cast<std::uint64_t>(capped) << 32) |
+  return (static_cast<std::uint64_t>(tier) << TIER_SHIFT) | (static_cast<std::uint64_t>(capped) << 32) |
          static_cast<std::uint32_t>(~mtime);
 }
 
-constexpr Tier tierOf(std::uint64_t key) { return static_cast<Tier>(key >> 44); }
+constexpr Tier tierOf(std::uint64_t key) { return static_cast<Tier>((key >> TIER_SHIFT) & 0xFF); }
 
 /// Optimal string alignment distance <= 1 between the word and some substring of a name, bit-parallel.
 class TypoMatcher {
@@ -113,6 +117,12 @@ struct QueryPlan {
   bool foldersOnly = false;
   bool filesOnly = false;
   std::uint32_t limit = 0;
+  std::vector<std::uint8_t> distances; // per directory, from Query::nearFolder; empty without one
+
+  /// The part of the rank key that comes from where an item is.
+  std::uint64_t distance(std::uint32_t parentDir) const {
+    return distances.empty() ? 0 : std::uint64_t{distances[parentDir]} << DISTANCE_SHIFT;
+  }
 };
 
 namespace {
@@ -268,7 +278,10 @@ void Index::searchChunk(const QueryPlan &plan, std::uint32_t index, const Search
     const auto end = chunk.nameEnd(i);
     const auto length = end - begin;
     // Most matches of a short query are rejected here, before touching any other column.
-    const auto hopeless = [&](Tier best) { return rankKey(best, length, NEWEST) > collector.threshold; };
+    const auto distance = plan.distance(chunk.parents[i]);
+    const auto hopeless = [&](Tier best) {
+      return (distance | rankKey(best, length, NEWEST)) > collector.threshold;
+    };
     const auto slot = (index << CHUNK_BITS) | i;
     const auto &phrase = plan.phrase;
 
@@ -297,7 +310,7 @@ void Index::searchChunk(const QueryPlan &plan, std::uint32_t index, const Search
     }
     const auto mtime = chunk.mtimes.empty() ? 0U : chunk.mtimes[i];
     // A listing without text has nothing to rank by but the date.
-    const auto key = rankKey(tier, phrase.empty() ? 0 : length, mtime);
+    const auto key = distance | rankKey(tier, phrase.empty() ? 0 : length, mtime);
     if (key > collector.threshold) return;
     collector.offer({key, chunk.frns[i], slot});
   };
@@ -412,7 +425,8 @@ void Index::searchChunkTypo(const QueryPlan &plan, std::uint32_t index, Collecto
       });
       if (!all || exact || !visible(chunk, i)) continue;
       ++collector.matches;
-      const auto key = rankKey(Tier::Typo, name.size(), chunk.mtimes.empty() ? 0U : chunk.mtimes[i]);
+      const auto key = plan.distance(chunk.parents[i]) |
+                       rankKey(Tier::Typo, name.size(), chunk.mtimes.empty() ? 0U : chunk.mtimes[i]);
       if (key <= collector.threshold) collector.offer({key, chunk.frns[i], (index << CHUNK_BITS) | i});
     }
   }
@@ -509,7 +523,8 @@ void Index::searchFolders(const QueryPlan &plan, ThreadPool &pool, std::span<Col
         const auto begin = chunk.nameBegin(i);
         const auto end = chunk.nameEnd(i);
         const auto mtime = chunk.mtimes.empty() ? 0U : chunk.mtimes[i];
-        if (rankKey(Tier::FolderWords, end - begin, mtime) > collector.threshold) continue;
+        const auto distance = plan.distance(chunk.parents[i]);
+        if ((distance | rankKey(Tier::FolderWords, end - begin, mtime)) > collector.threshold) continue;
         const auto above = resolve(chunk.parents[i], chain);
         if (((own | above) & all) != all) continue;
         if (!passes(plan, chunk, i, test(chunk.directory, i))) continue;
@@ -520,12 +535,60 @@ void Index::searchFolders(const QueryPlan &plan, ThreadPool &pool, std::span<Col
           starts = ((above >> (w + AT_START)) & 1) != 0 ||
                    (((own >> w) & 1) != 0 && startsWordIn(chunk, words[w], begin, end));
         }
-        const auto key = rankKey(starts ? Tier::FolderWords : Tier::FolderSubstring, end - begin, mtime);
+        const auto key =
+            distance | rankKey(starts ? Tier::FolderWords : Tier::FolderSubstring, end - begin, mtime);
         if (key > collector.threshold) continue;
         collector.offer({key, chunk.frns[i], (static_cast<std::uint32_t>(index) << CHUNK_BITS) | i});
       }
     }
   });
+}
+
+/// 0 for the folder itself, 1 for those below it, 2 for all others. Empty when the folder isn't indexed.
+std::vector<std::uint8_t> Index::distancesFrom(const std::string &folder) const {
+  constexpr std::uint8_t BELOW = 1;
+  constexpr std::uint8_t ELSEWHERE = 2;
+  const auto path = foldText(folder);
+  const auto root = foldText(m_options.rootName);
+  if (!path.starts_with(root) || (path.size() > root.size() && path[root.size()] != '\\')) return {};
+
+  const auto childrenOf = [&](std::uint32_t dir, auto &&fn) {
+    for (auto child = m_directories[dir].firstChild; child != NONE;
+         child = m_directories[child].nextSibling) {
+      fn(child);
+    }
+  };
+
+  std::vector<std::uint32_t> folders{ROOT_DIR}; // more than one only while a rename is half applied
+  for (const auto part : std::views::split(std::string_view(path).substr(root.size()), '\\')) {
+    const std::string_view name(part.begin(), part.end());
+    if (name.empty()) continue;
+    std::vector<std::uint32_t> next;
+    for (const auto dir : folders) {
+      childrenOf(dir, [&](std::uint32_t child) {
+        const auto slot = m_directories[child].slot;
+        if (slot != NONE && chunkOf(slot).foldedName(indexOf(slot)) == name) next.push_back(child);
+      });
+    }
+    folders = std::move(next);
+  }
+  if (folders.empty()) return {};
+
+  const bool isRoot = folders.front() == ROOT_DIR;
+  std::vector<std::uint8_t> distances(m_directories.size(), isRoot ? BELOW : ELSEWHERE);
+  if (!isRoot) {
+    auto pending = folders;
+    while (!pending.empty()) {
+      const auto dir = pending.back();
+      pending.pop_back();
+      distances[dir] = BELOW;
+      childrenOf(dir, [&](std::uint32_t child) { pending.push_back(child); });
+    }
+  }
+  for (const auto dir : folders) {
+    distances[dir] = 0;
+  }
+  return distances;
 }
 
 std::string Index::buildPath(std::uint32_t slot) const {
@@ -544,9 +607,10 @@ std::string Index::buildPath(std::uint32_t slot) const {
 QueryResult Index::search(const Query &query, ThreadPool &pool, SearchSession *session,
                           std::stop_token stop) const {
   QueryResult result;
-  const auto plan = makePlan(query);
+  auto plan = makePlan(query);
 
   const auto lock = lockShared();
+  if (!query.nearFolder.empty()) plan.distances = distancesFrom(query.nearFolder);
   const auto chunkCount = m_chunks.size();
 
   const SearchSession::MatchSet *previous = nullptr;

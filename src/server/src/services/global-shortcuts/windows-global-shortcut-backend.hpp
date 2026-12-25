@@ -5,6 +5,23 @@
 #include <vector>
 #include "services/global-shortcuts/abstract-global-shortcut-backend.hpp"
 
+// Sees the keys no shortcut has taken. Called on the hook's thread, which every key press waits for.
+class WindowsKeyListener {
+public:
+  struct Key {
+    unsigned int vk;
+    unsigned int scanCode;
+    bool down;
+    bool withAlt; // WM_SYSKEYDOWN, which AltGr isn't
+    bool injected;
+  };
+
+  virtual ~WindowsKeyListener() = default;
+
+  // True keeps the key from the focused window.
+  virtual bool handleKey(const Key &key) = 0;
+};
+
 class WindowsGlobalShortcutBackend : public AbstractGlobalShortcutBackend {
   Q_OBJECT
 
@@ -23,6 +40,9 @@ public:
   bool dispatchKey(unsigned int vk, unsigned int mods, bool down);
 
   static void suppressNextKeyUp(unsigned int vk);
+
+  // One at a time, null for none. The previous one isn't called anymore once this returns.
+  static void setKeyListener(WindowsKeyListener *listener);
 
 private:
   struct HookTarget {

@@ -100,7 +100,14 @@ public:
     }
     QueryResult result;
 
-    using Key = std::tuple<int, std::size_t, std::uint32_t, std::uint64_t>;
+    const auto near = query.nearFolder.empty() ? std::string{} : foldText(query.nearFolder);
+    const auto distance = [&](const std::string &path) {
+      const auto folded = foldText(path);
+      if (near.empty() || !folded.starts_with(near + "\\")) return 2;
+      return folded.find('\\', near.size() + 1) == std::string::npos ? 0 : 1;
+    };
+
+    using Key = std::tuple<int, int, std::size_t, std::uint32_t, std::uint64_t>;
     std::vector<std::pair<Key, Hit>> found;
     for (const auto &[frn, item] : m_items) {
       if (query.foldersOnly && !item.isDirectory) continue;
@@ -135,8 +142,9 @@ public:
       const auto tier = !exact && query.matchFolders ? folderTier(frn, words)
                         : exact                      ? tierOf(item, name, words, phrase, query.typoTolerant)
                                                      : Tier::Typo;
-      found.push_back({{static_cast<int>(tier), words.empty() ? 0 : name.size(), ~item.mtime, frn},
-                       {*path, frn, item.mtime, tier, item.isDirectory}});
+      found.push_back(
+          {{distance(*path), static_cast<int>(tier), words.empty() ? 0 : name.size(), ~item.mtime, frn},
+           {*path, frn, item.mtime, tier, item.isDirectory}});
     }
     std::ranges::sort(found, {}, [](const auto &f) { return f.first; });
     result.totalMatches = found.size();

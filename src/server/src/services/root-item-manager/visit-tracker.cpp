@@ -50,6 +50,37 @@ void VisitTracker::forget(const std::string &key) {
   saveToDisk();
 }
 
+VisitTracker::QueryAffinity VisitTracker::affinity(const VisitInfo &info,
+                                                   const std::string &normalizedQuery) {
+  QueryAffinity best;
+
+  if (normalizedQuery.empty()) { return best; }
+
+  for (const auto &[picked, at] : info.queries) {
+    auto const tier = picked == normalizedQuery             ? QueryAffinity::Exact
+                      : picked.starts_with(normalizedQuery) ? QueryAffinity::Prefix
+                                                            : QueryAffinity::None;
+
+    if (tier != QueryAffinity::None) { best = std::max(best, QueryAffinity{tier, at}); }
+  }
+
+  return best;
+}
+
+std::vector<VisitTracker::Pick> VisitTracker::picks(std::string_view query) const {
+  std::vector<Pick> result;
+  auto const normalized = normalizeQuery(query);
+  std::scoped_lock lock(m_mutex);
+
+  result.reserve(m_data.visited.size());
+
+  for (const auto &[key, info] : m_data.visited) {
+    result.emplace_back(Pick{key, affinity(info, normalized), info.lastVisitedAt.value_or(0)});
+  }
+
+  return result;
+}
+
 VisitTracker::Affinities VisitTracker::affinities(std::string_view query) const {
   Affinities result;
   auto const normalized = normalizeQuery(query);
@@ -59,15 +90,7 @@ VisitTracker::Affinities VisitTracker::affinities(std::string_view query) const 
   std::scoped_lock lock(m_mutex);
 
   for (const auto &[key, info] : m_data.visited) {
-    QueryAffinity best;
-
-    for (const auto &[picked, at] : info.queries) {
-      auto const tier = picked == normalized              ? QueryAffinity::Exact
-                        : picked.starts_with(normalized) ? QueryAffinity::Prefix
-                                                         : QueryAffinity::None;
-
-      if (tier != QueryAffinity::None) { best = std::max(best, QueryAffinity{tier, at}); }
-    }
+    auto const best = affinity(info, normalized);
 
     if (best.tier != QueryAffinity::None) { result.emplace(key, best); }
   }

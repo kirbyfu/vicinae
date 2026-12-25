@@ -10,6 +10,9 @@
 #endif
 #include "ui/bridges/global-shortcut-bridge.hpp"
 #include "ui/windows/hud-bridge.hpp"
+#ifdef Q_OS_WIN
+#include "ui/windows/explorer-search.hpp"
+#endif
 #include "ui/bridges/keybind-bridge.hpp"
 #include "ui/bridges/keyboard-bridge.hpp"
 #include "ui/views/view-utils.hpp"
@@ -148,6 +151,11 @@ LauncherWindow::LauncherWindow(ApplicationContext &ctx, QObject *parent)
     m_hudBridge = new HudBridge(this);
     QmlEngineScope::set(&m_engine, m_hudBridge);
   }
+
+#ifdef Q_OS_WIN
+  m_explorerSearch = new ExplorerSearch(ctx, this);
+  QmlEngineScope::set(&m_engine, m_explorerSearch);
+#endif
 
   loadRoot();
 
@@ -515,6 +523,10 @@ void LauncherWindow::loadRoot() {
 #endif
     );
   }
+
+#ifdef Q_OS_WIN
+  m_engine.load(qml::componentUrl(u"ExplorerSearchWindow"));
+#endif
 
   // Track window activation so toggleWindow() and closeOnFocusLoss work correctly
   if (m_window) {

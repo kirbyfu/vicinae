@@ -138,6 +138,18 @@ public:
             return options;
           },
   };
+  PreferenceMeta typeToSearch{
+      .title = tr("Search from File Explorer"),
+      .description =
+          tr("Typing in the file list of a File Explorer window or an Open or Save dialog searches "
+             "for files, starting with the folder it shows."),
+  };
+  PreferenceMeta quickSwitch{
+      .title = tr("Open dialogs in the last folder"),
+      .description =
+          tr("Open, Save and Browse for Folder dialogs go to the folder of the File Explorer window "
+             "you used just before."),
+  };
 #endif
 };
 

@@ -29,6 +29,7 @@ fidx::Query buildQuery(const std::string &text, const IndexerQueryParams &params
 
   fidx::Query query{.text = text, .limit = CANDIDATES_PER_DRIVE, .matchFolders = true};
 
+  if (params.nearFolder) { query.nearFolder = *params.nearFolder; }
   if (!params.category) { return query; }
 
   if (*params.category == FileCategory::Directory) {
@@ -150,6 +151,7 @@ std::vector<std::shared_ptr<const fidx::Index>> NativeFileIndexer::indexes() con
 
 std::vector<IndexerFileResult> NativeFileIndexer::runQuery(const std::string &query,
                                                            const IndexerQueryParams &params,
+                                                           const std::stop_token &stop,
                                                            const std::function<bool()> &isCanceled) const {
   if (params.limit <= 0) { return {}; }
 
@@ -158,9 +160,9 @@ std::vector<IndexerFileResult> NativeFileIndexer::runQuery(const std::string &qu
   std::vector<WinFileCandidate> candidates;
 
   for (const auto &index : indexes()) {
-    if (isCanceled()) { return {}; }
+    if (isCanceled() || stop.stop_requested()) { return {}; }
 
-    for (const fidx::Hit &hit : index->search(request, m_pool).hits) {
+    for (const fidx::Hit &hit : index->search(request, m_pool, nullptr, stop).hits) {
       candidates.emplace_back(WinFileCandidate{
           .path = QString::fromStdString(hit.path).toStdWString(),
           .isDirectory = hit.isDirectory,
@@ -169,6 +171,7 @@ std::vector<IndexerFileResult> NativeFileIndexer::runQuery(const std::string &qu
     }
   }
 
+  if (params.nearFolder) { return orderedWinFileResults(std::move(candidates), params); }
   if (!text.empty()) { return rankedWinFileResults(std::move(candidates), text, params); }
 
   std::ranges::stable_sort(candidates, std::ranges::greater{}, &WinFileCandidate::modified);
@@ -183,8 +186,16 @@ std::vector<IndexerFileResult> NativeFileIndexer::runQuery(const std::string &qu
 
 QFuture<std::vector<IndexerFileResult>> NativeFileIndexer::queryAsync(std::string_view query,
                                                                       const IndexerQueryParams &params) {
-  return QtConcurrent::run(
-      &m_queries, [this, params, q = std::string(query)](QPromise<std::vector<IndexerFileResult>> &promise) {
-        promise.addResult(runQuery(q, params, [&promise] { return promise.isCanceled(); }));
-      });
+  std::stop_token stop;
+
+  if (params.nearFolder) {
+    m_nearbyQuery.request_stop();
+    m_nearbyQuery = {};
+    stop = m_nearbyQuery.get_token();
+  }
+
+  return QtConcurrent::run(&m_queries, [this, params, stop, q = std::string(query)](
+                                           QPromise<std::vector<IndexerFileResult>> &promise) {
+    promise.addResult(runQuery(q, params, stop, [&promise] { return promise.isCanceled(); }));
+  });
 }

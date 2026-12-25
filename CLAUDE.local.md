@@ -179,7 +179,20 @@ Machine-specific settings go in `build-local.env.bat` (gitignored, see `build-lo
    the server to quit through it (Restart Manager can't close an elevated one) and the uninstaller removes the task.
    Extensions and scripts do run elevated, and so do Control Panel tasks (launched by PIDL).
 
-Patches 1–4 had no matching upstream PR/issue as of 2026-10-07; 5–26 weren't checked. Once upstream ships a patch's
+27. `feat(windows): search files by typing in File Explorer`
+   Typing in the file list of an Explorer window or an Open/Save dialog opens a search popup in its corner. Results: the
+   folder's own items, then those below it, then the rest, each with past picks first (`rankNearby`). A folder opens in
+   the window itself, Ctrl+Enter shows the folder a file is in, and a dialog gets the file as its answer. Also moves the
+   first Open/Save dialog after an Explorer window to that window's folder. Both are settings of the Files extension
+   (`typeToSearch`, `quickSwitch`), on by default. Keys come from the hotkey hook (`WindowsKeyListener`), COM and dialog
+   calls run on their own thread (`ShellWorker`), and the popup is a separate prewarmed window, not the launcher.
+   `Query::nearFolder` makes the own index put matches near a folder first; with Everything only the folder's own items
+   are certain to be included. Injected keys are ignored, so test with a real or emulated keyboard. For timings start the
+   server with `QT_LOGGING_RULES=vicinae.explorersearch.info=true`: in a VM the popup is drawn after about 11 ms and all
+   results are there after about 13 ms (360k entries). Why: a separate program that asked Everything took about 90 ms and
+   320 ms until they were on the screen.
+
+Patches 1–4 had no matching upstream PR/issue as of 2026-10-07; 5–27 weren't checked. Once upstream ships a patch's
 change, the merge usually absorbs it; if upstream solved it differently, `git revert` the patch and remove its entry
 here.
 

@@ -18,6 +18,9 @@ class NavigationController;
 class ConfigBridge;
 class GlobalShortcutBridge;
 class HudBridge;
+#ifdef Q_OS_WIN
+class ExplorerSearch;
+#endif
 class ImageSource;
 class KeybindBridge;
 class KeyboardBridge;
@@ -271,6 +274,9 @@ private:
   int m_toastStyle = 0;
 
   HudBridge *m_hudBridge = nullptr;
+#ifdef Q_OS_WIN
+  ExplorerSearch *m_explorerSearch = nullptr;
+#endif
 
   int m_overrideWidth = 0;
   int m_overrideHeight = 0;

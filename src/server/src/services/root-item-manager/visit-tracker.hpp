@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 #include <filesystem>
 
 // Records which items were picked and the search text they were picked from, so that typing the same
@@ -48,8 +49,19 @@ public:
   // keyed like registerVisit; only items with an affinity to `query` are present
   Affinities affinities(std::string_view query) const;
 
+  struct Pick {
+    std::string key;
+    QueryAffinity affinity;
+    std::uint64_t lastVisitedAt = 0;
+  };
+
+  // every item ever picked, with its affinity to `query` if it has one
+  std::vector<Pick> picks(std::string_view query) const;
+
 private:
   static constexpr std::size_t MAX_QUERIES_PER_ITEM = 16;
+
+  static QueryAffinity affinity(const VisitInfo &info, const std::string &normalizedQuery);
 
   void loadFromDisk();
   void saveToDisk();

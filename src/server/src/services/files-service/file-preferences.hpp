@@ -29,5 +29,7 @@ struct FilePreferences {
   std::string everythingInstance;
   std::vector<std::string> excludedIndexingPaths;
   std::string terminal = std::string(DEFAULT_FILE_TERMINAL);
+  bool typeToSearch = true;
+  bool quickSwitch = true;
 #endif
 };

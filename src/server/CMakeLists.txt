@@ -1118,6 +1118,16 @@ elseif (WIN32)
 		src/root-search/control-panel/control-panel-root-provider.cpp
 		src/services/elevation/windows/win-elevation.hpp
 		src/services/elevation/windows/win-elevation.cpp
+		src/services/explorer-search/nearby-files.hpp
+		src/services/explorer-search/nearby-files.cpp
+		src/services/explorer-search/shell-window.hpp
+		src/services/explorer-search/shell-window.cpp
+		src/services/explorer-search/shell-worker.hpp
+		src/services/explorer-search/shell-worker.cpp
+		src/services/explorer-search/type-to-search-listener.hpp
+		src/services/explorer-search/type-to-search-listener.cpp
+		src/ui/windows/explorer-search.hpp
+		src/ui/windows/explorer-search.cpp
 		src/services/url-scheme/win-url-scheme-registrar.hpp
 		src/services/url-scheme/win-url-scheme-registrar.cpp
 		src/services/desktop-notification/windows/windows-notification-client.hpp
@@ -1690,6 +1700,7 @@ if(WIN32)
 		src/ui/qml/settings/SettingsWindowWindows.qml
 		src/ui/qml/launcher/LauncherWindowWindows.qml
 		src/ui/qml/hud/HudWindowWindows.qml
+		src/ui/qml/explorer-search/ExplorerSearchWindow.qml
 	)
 endif()
 
@@ -1946,6 +1957,8 @@ if (BUILD_TESTS AND UNIX AND NOT APPLE)
 		src/services/files-service/windows/win-file-candidates.cpp
 		src/services/files-service/windows/everything/everything-file-indexer.cpp
 		src/services/root-item-manager/visit-tracker.cpp
+		src/services/explorer-search/nearby-files.cpp
+		tests/nearby-files.cpp
 		tests/everything-file-indexer.cpp
 		tests/root-result-order.cpp
 		tests/win-file-candidates.cpp

@@ -2,6 +2,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <stop_token>
 #include <string_view>
 #include <vector>
 #include <QThreadPool>
@@ -32,11 +33,13 @@ public:
 
 private:
   std::vector<IndexerFileResult> runQuery(const std::string &query, const IndexerQueryParams &params,
+                                          const std::stop_token &stop,
                                           const std::function<bool()> &isCanceled) const;
   std::vector<std::shared_ptr<const fidx::Index>> indexes() const;
 
   mutable fidx::ThreadPool m_pool;
-  QThreadPool m_queries; // of its own: the global one can be busy with slow work
+  std::stop_source m_nearbyQuery; // the latest one with IndexerQueryParams::nearFolder
+  QThreadPool m_queries;          // of its own: the global one can be busy with slow work
   mutable std::mutex m_mutex;
   WinExcludedPaths m_excluded;
   std::vector<std::unique_ptr<fidx::win::VolumeIndexer>> m_volumes; // after m_pool: they use it

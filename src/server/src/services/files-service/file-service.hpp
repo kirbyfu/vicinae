@@ -10,6 +10,7 @@
 #include <string_view>
 #include <vector>
 #ifdef Q_OS_WIN
+#include <atomic>
 #include <mutex>
 #include "services/files-service/windows/excluded-paths.hpp"
 #endif
@@ -40,6 +41,15 @@ public:
   void preferencesChanged(const FilePreferences &preferences);
   const std::optional<std::string> &preferredTerminal() const { return m_preferredTerminal; }
 
+#ifdef Q_OS_WIN
+  // Safe to call from any thread, like the query functions.
+  bool typeToSearch() const { return m_typeToSearch; }
+  bool quickSwitch() const { return m_quickSwitch; }
+
+  // Everything opened before, except in excluded folders, with how it relates to `query`.
+  std::vector<VisitTracker::Pick> picks(std::string_view query) const;
+#endif
+
   FileService();
   ~FileService();
 
@@ -55,6 +65,9 @@ private:
   std::unique_ptr<AbstractRecentFilesProvider> m_recentFiles;
   std::optional<std::string> m_preferredTerminal;
 #ifdef Q_OS_WIN
+  // off until the preferences are known
+  std::atomic<bool> m_typeToSearch = false;
+  std::atomic<bool> m_quickSwitch = false;
   mutable std::mutex m_excludedMutex;
   std::shared_ptr<const WinExcludedPaths> m_excludedPaths = std::make_shared<WinExcludedPaths>();
 #endif

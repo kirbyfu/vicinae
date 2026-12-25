@@ -119,6 +119,19 @@ bool consumeSuppressedKeyUp(UINT vk, bool down) {
   return eat;
 }
 
+std::mutex g_keyListenerMutex;
+WindowsKeyListener *g_keyListener = nullptr;
+
+bool offerToKeyListener(const KBDLLHOOKSTRUCT &key, WPARAM message) {
+  std::scoped_lock lock(g_keyListenerMutex);
+  return g_keyListener &&
+         g_keyListener->handleKey({.vk = key.vkCode,
+                                   .scanCode = key.scanCode,
+                                   .down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN,
+                                   .withAlt = message == WM_SYSKEYDOWN || message == WM_SYSKEYUP,
+                                   .injected = (key.flags & LLKHF_INJECTED) != 0});
+}
+
 UINT currentModifiers() {
   UINT mods = 0;
   if (GetAsyncKeyState(VK_CONTROL) < 0) mods |= MOD_CONTROL;
@@ -170,7 +183,7 @@ LRESULT CALLBACK keyboardHookProc(int nCode, WPARAM wParam, LPARAM lParam) {
     } else if (eaten) {
       g_swallowedMods |= bit;
     }
-    if (eaten) { return 1; }
+    if (eaten || offerToKeyListener(*k, wParam)) { return 1; }
   }
   return CallNextHookEx(nullptr, nCode, wParam, lParam);
 }
@@ -300,6 +313,11 @@ void WindowsGlobalShortcutBackend::suppressNextKeyUp(unsigned int vk) {
   std::scoped_lock lock(g_suppressionsMutex);
   std::erase_if(g_suppressions, [&](const KeyUpSuppression &s) { return s.vk == vk; });
   g_suppressions.push_back({vk, GetTickCount64() + KEY_UP_SUPPRESSION_TTL_MS});
+}
+
+void WindowsGlobalShortcutBackend::setKeyListener(WindowsKeyListener *listener) {
+  std::scoped_lock lock(g_keyListenerMutex);
+  g_keyListener = listener;
 }
 
 std::expected<void, QString>

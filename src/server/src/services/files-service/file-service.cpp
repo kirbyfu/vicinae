@@ -164,8 +164,27 @@ void FileService::recordAccess(const fs::path &path, std::string_view query) {
   m_visits.registerVisit(visitKey(path), query);
 }
 
+#ifdef Q_OS_WIN
+std::vector<VisitTracker::Pick> FileService::picks(std::string_view query) const {
+  std::shared_ptr<const WinExcludedPaths> excluded;
+  {
+    std::scoped_lock lock(m_excludedMutex);
+    excluded = m_excludedPaths;
+  }
+
+  auto result = m_visits.picks(query);
+  if (!excluded->empty()) {
+    std::erase_if(result, [&](const VisitTracker::Pick &pick) { return excluded->contains(pick.key); });
+  }
+
+  return result;
+}
+#endif
+
 void FileService::preferencesChanged(const FilePreferences &preferences) {
 #ifdef Q_OS_WIN
+  m_typeToSearch = preferences.typeToSearch;
+  m_quickSwitch = preferences.quickSwitch;
   if (preferences.terminal.empty() || preferences.terminal == DEFAULT_FILE_TERMINAL) {
     m_preferredTerminal.reset();
   } else {

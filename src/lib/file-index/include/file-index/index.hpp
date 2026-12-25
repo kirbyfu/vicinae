@@ -56,6 +56,9 @@ struct Query {
   std::vector<std::string> extensions{};         // without the dot; any of them
   std::vector<std::string> excludedExtensions{}; // without the dot; none of them
   std::uint32_t limit = 250;
+  /// A folder whose own items rank before those further below it, and these before everything else,
+  /// e.g. C:\repos. Ignored when it isn't in the index.
+  std::string nearFolder{};
   /// Words may also match the names of the folders above, as long as one matches the item's own name.
   /// `totalMatches` then leaves out those that rank too low to be returned.
   bool matchFolders = false;
@@ -279,6 +282,7 @@ private:
   void searchChunkTypo(const QueryPlan &plan, std::uint32_t index, struct Collector &collector) const;
   void searchFolders(const QueryPlan &plan, ThreadPool &pool, std::span<struct Collector> collectors,
                      std::stop_token stop) const;
+  std::vector<std::uint8_t> distancesFrom(const std::string &folder) const;
   std::string buildPath(std::uint32_t slot) const;
 
   IndexOptions m_options;

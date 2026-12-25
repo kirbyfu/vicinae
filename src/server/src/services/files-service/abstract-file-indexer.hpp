@@ -23,6 +23,10 @@ struct IndexerFileResult {
 struct IndexerQueryParams {
   int limit = 100;
   std::optional<vicinae::FileCategory> category;
+  // Order by distance from this folder first: its own items, those below it, everything else. The caller
+  // ranks further, so `limit` isn't applied. A newer query of this kind stops the one before it. Only
+  // Vicinae's own index on Windows supports it, the others ignore it.
+  std::optional<std::string> nearFolder;
 };
 
 class AbstractFileIndexer : public QObject {

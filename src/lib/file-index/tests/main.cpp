@@ -102,6 +102,18 @@ void testSemantics() {
          Paths{"C:\\Users\\Videos\\lord of nothing.txt"}));
   CHECK((ask({.text = "porject", .typoTolerant = true}) == Paths{"C:\\project.txt"}));
 
+  // The folder's own items first, then those below it, then the rest, however well they match.
+  index.apply(std::vector{upsert(50, 10, "Sub", true), upsert(51, 50, "lord"), upsert(52, 5, "lord")});
+  CHECK((ask({.text = "lord", .limit = 5, .nearFolder = "c:\\users\\VIDEOS"}) ==
+         Paths{"C:\\Users\\Videos\\lord of nothing.txt", "C:\\Users\\Videos\\Lord of Mysteries - 1.mkv",
+               "C:\\Users\\Videos\\Warlord offline.mkv", "C:\\Users\\Videos\\Sub\\lord", "C:\\lord"}));
+  CHECK((ask({.text = "lord", .limit = 2, .nearFolder = "C:\\"}) ==
+         Paths{"C:\\lord", "C:\\Users\\Videos\\Sub\\lord"}));
+  for (const std::string folder : {"C:\\missing", "D:\\Users\\Videos", "C:Users"}) {
+    CHECK((ask({.text = "lord", .nearFolder = folder}) == ask({.text = "lord"})));
+  }
+  index.apply(std::vector{removal(50), removal(51), removal(52)});
+
   // A directory move changes descendants' paths; an unknown parent showing up reveals its children.
   const std::vector<Change> moves{upsert(11, 30, "Users", true), upsert(999, 5, "found", true)};
   index.apply(moves);
@@ -267,6 +279,10 @@ void testDifferential(std::uint64_t seed, int rounds) {
                 .foldersOnly = random.chance(0.2),
                 .limit = static_cast<std::uint32_t>(1 + random.below(30))};
     if (random.chance(0.2)) query.extensions = {"mkv", "txt"};
+    if (random.chance(0.5)) {
+      const auto folder = reference.items().empty() ? std::nullopt : reference.visiblePath(anyFrn());
+      query.nearFolder = folder.value_or("C:");
+    }
     for (std::size_t end = 1; end <= text.size(); ++end) {
       if ((static_cast<unsigned char>(text[end == text.size() ? end - 1 : end]) & 0xC0) == 0x80 &&
           end != text.size()) {
